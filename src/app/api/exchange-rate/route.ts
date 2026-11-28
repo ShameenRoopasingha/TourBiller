@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getLiveExchangeRate, convertCurrencyAmount } from '@/lib/exchange-rate';
 import { authenticateBearerOrSession, getClientIp } from '@/lib/security';
 import { checkDistributedRateLimit } from '@/lib/rate-limit';
+
+const CurrencyCodeSchema = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/);
 
 export async function GET(req: NextRequest) {
     try {
@@ -17,16 +20,22 @@ export async function GET(req: NextRequest) {
         }
 
         const { searchParams } = new URL(req.url);
-        const from = searchParams.get('from') || 'USD';
-        const to = searchParams.get('to') || 'LKR';
+        const fromParsed = CurrencyCodeSchema.safeParse(searchParams.get('from') || 'USD');
+        const toParsed = CurrencyCodeSchema.safeParse(searchParams.get('to') || 'LKR');
+        if (!fromParsed.success || !toParsed.success) {
+            return NextResponse.json({ success: false, error: 'Invalid ISO currency code' }, { status: 400 });
+        }
+        const from = fromParsed.data;
+        const to = toParsed.data;
         const amountStr = searchParams.get('amount');
 
-        if (amountStr) {
-            const amount = parseFloat(amountStr);
-            if (!isNaN(amount)) {
-                const converted = await convertCurrencyAmount(amount, from, to);
-                return NextResponse.json({ success: true, ...converted });
+        if (amountStr !== null) {
+            const amount = Number(amountStr);
+            if (!Number.isFinite(amount) || amount < 0 || amount > 1e12) {
+                return NextResponse.json({ success: false, error: 'Invalid amount' }, { status: 400 });
             }
+            const converted = await convertCurrencyAmount(amount, from, to);
+            return NextResponse.json({ success: true, ...converted });
         }
 
         const rateData = await getLiveExchangeRate(from, to);

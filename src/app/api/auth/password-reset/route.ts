@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resetPassword, verifyResetToken, verifyResetOtp } from '@/lib/auth-actions';
 import { enforceApiRateLimit } from '@/lib/api-rate-limit';
+import { TRUSTED_DEVICE_COOKIE_NAME } from '@/lib/mfa';
 
 export async function GET(req: NextRequest) {
     const rl = await enforceApiRateLimit(req, {
@@ -34,7 +35,17 @@ export async function POST(req: NextRequest) {
         if (rl.limited) return rl.response;
 
         const result = await resetPassword(await req.formData());
-        return NextResponse.json(result, { status: result.success ? 200 : 400 });
+        const res = NextResponse.json(result, { status: result.success ? 200 : 400 });
+        if (result.success) {
+            res.cookies.set(TRUSTED_DEVICE_COOKIE_NAME, '', {
+                httpOnly: true,
+                sameSite: 'lax',
+                secure: process.env.NODE_ENV === 'production',
+                path: '/',
+                maxAge: 0,
+            });
+        }
+        return res;
     } catch (error) {
         console.error('API error resetting password:', error);
         return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });

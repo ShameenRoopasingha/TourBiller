@@ -7,6 +7,7 @@ import { getJwtSecret } from '@/lib/jwt';
 import { checkDistributedRateLimit } from '@/lib/rate-limit';
 import { getClientIp } from '@/lib/security';
 import { checkTierFeature } from '@/lib/subscription';
+import { verifyMfaChallengeAgainstUser } from '@/lib/mfa';
 
 export async function POST(req: Request) {
     console.log("REACHED /api/driver/login ROUTE!");
@@ -42,6 +43,55 @@ export async function POST(req: Request) {
 
         if (!isValid) {
             return NextResponse.json({ success: false, error: 'Invalid credentials' }, { status: 401 });
+        }
+
+        if (user.mfaEnabled) {
+            const mfaRl = await checkDistributedRateLimit(
+                `driver-mfa:${user.id}:${ip}`,
+                8,
+                15 * 60 * 1000
+            );
+            if (mfaRl.limited) {
+                return NextResponse.json(
+                    { success: false, error: 'Too many authenticator attempts. Please try again later.' },
+                    { status: 429 }
+                );
+            }
+
+            if (!parsed.data.totpCode) {
+                return NextResponse.json(
+                    {
+                        success: false,
+                        code: 'MFA_REQUIRED',
+                        mfaRequired: true,
+                        error: 'Two-factor authentication code is required.',
+                    },
+                    { status: 401 }
+                );
+            }
+
+            const mfaCheck = verifyMfaChallengeAgainstUser({
+                encryptedSecret: user.mfaSecret,
+                backupHashes: user.mfaBackupCodes || [],
+                code: parsed.data.totpCode,
+            });
+            if (!mfaCheck.valid) {
+                return NextResponse.json(
+                    {
+                        success: false,
+                        code: 'INVALID_MFA_CODE',
+                        error: 'Invalid 6-digit authenticator or backup code.',
+                    },
+                    { status: 401 }
+                );
+            }
+
+            if (mfaCheck.usedBackupCode) {
+                await prisma.user.update({
+                    where: { id: user.id },
+                    data: { mfaBackupCodes: mfaCheck.remainingHashes },
+                });
+            }
         }
 
         const subCheck = await checkTierFeature(user.companyId, 'driverMobileSync');

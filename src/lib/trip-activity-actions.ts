@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth-guard';
 import { type ActionResult, type TripActivity, type TripActivityType, TripActivityLogSchema } from '@/lib/validations';
 import { formatActionError } from '@/lib/error-handler';
+import { isAdminOrOwnerRole } from '@/lib/crypto-utils';
 
 /**
  * Log a trip activity (driver only, must have active booking)
@@ -25,7 +26,7 @@ export async function logTripActivity(
             return { success: false, error: authCheck.error };
         }
 
-        if (authCheck.role !== 'DRIVER' && authCheck.role !== 'ADMIN') {
+        if (authCheck.role !== 'DRIVER' && !isAdminOrOwnerRole(authCheck.role)) {
             return { success: false, error: 'Unauthorized' };
         }
 
@@ -39,7 +40,7 @@ export async function logTripActivity(
             },
         });
 
-        if (!booking && authCheck.role !== 'ADMIN') {
+        if (!booking && !isAdminOrOwnerRole(authCheck.role)) {
             return { success: false, error: 'Booking not found or not assigned to you.' };
         }
 
@@ -72,7 +73,23 @@ export async function getTripActivities(bookingId: string): Promise<ActionResult
 
 
 
-    const activities = await prisma.tripActivity.findMany({
+        if (authCheck.role === 'DRIVER') {
+            const assignedBooking = await prisma.booking.findFirst({
+                where: {
+                    id: bookingId,
+                    companyId: authCheck.companyId,
+                    driverId: authCheck.userId,
+                },
+                select: { id: true },
+            });
+            if (!assignedBooking) {
+                return { success: false, error: 'Forbidden: Booking not assigned to you.' };
+            }
+        } else if (!isAdminOrOwnerRole(authCheck.role)) {
+            return { success: false, error: 'Unauthorized' };
+        }
+
+        const activities = await prisma.tripActivity.findMany({
             where: { bookingId, companyId: authCheck.companyId },
             orderBy: { timestamp: 'desc' },
         });

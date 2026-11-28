@@ -694,8 +694,9 @@ export type PasswordResetConfirmInput = z.infer<typeof PasswordResetConfirmSchem
 
 // Driver login
 export const DriverLoginSchema = z.object({
-  email: z.string().email('Valid email is required'),
+  email: z.string().trim().toLowerCase().email('Valid email is required'),
   password: z.string().min(1, 'Password is required'),
+  totpCode: z.string().trim().max(32).optional(),
 });
 
 export type DriverLoginInput = z.infer<typeof DriverLoginSchema>;

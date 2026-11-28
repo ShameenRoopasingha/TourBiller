@@ -20,9 +20,11 @@ const ADMIN_ONLY_ROUTES = [
     '/api/email/send',
     '/api/vehicles',
     '/api/users',
+    '/api/drivers',
     '/api/fleet',
     '/api/bills',
     '/api/company',
+    '/api/vehicle-expenses',
 ];
 
 export default auth((req) => {

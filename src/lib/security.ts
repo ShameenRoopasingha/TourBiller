@@ -51,23 +51,24 @@ export async function authenticateBearerOrSession(
                     tokenVersion?: number;
                 };
                 if (decoded?.id && decoded?.companyId && decoded?.role) {
-                    if (typeof decoded.tokenVersion === 'number') {
-                        const dbUser = await prisma.user.findUnique({
-                            where: { id: decoded.id },
-                            select: { tokenVersion: true, companyId: true, role: true },
-                        });
-                        if (
-                            !dbUser ||
-                            dbUser.tokenVersion !== decoded.tokenVersion ||
-                            dbUser.companyId !== decoded.companyId
-                        ) {
-                            return { authenticated: false, status: 401, error: 'Token revoked or expired' };
-                        }
+                    const tokenVersion =
+                        typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
+                    const dbUser = await prisma.user.findUnique({
+                        where: { id: decoded.id },
+                        select: { tokenVersion: true, companyId: true, role: true },
+                    });
+                    if (
+                        !dbUser ||
+                        dbUser.tokenVersion !== tokenVersion ||
+                        dbUser.companyId !== decoded.companyId ||
+                        dbUser.role !== decoded.role
+                    ) {
+                        return { authenticated: false, status: 401, error: 'Token revoked or expired' };
                     }
                     resolved = {
                         userId: decoded.id,
-                        companyId: decoded.companyId,
-                        role: decoded.role,
+                        companyId: dbUser.companyId,
+                        role: dbUser.role,
                     };
                 }
             } catch {

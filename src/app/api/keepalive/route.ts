@@ -1,15 +1,25 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { checkDistributedRateLimit } from '@/lib/rate-limit';
+import { getClientIp } from '@/lib/security';
 
 /**
  * Keepalive endpoint — performs a lightweight DB ping to prevent
  * Supabase free-tier from pausing after 7 days of inactivity.
- *
- * Set up an external cron service (e.g. cron-job.org or Vercel Cron)
- * to call GET /api/keepalive every 3–5 days.
  */
-export async function GET() {
+export async function GET(req?: Request) {
     try {
+        if (req) {
+            const ip = getClientIp(req);
+            const { limited } = await checkDistributedRateLimit(`keepalive:${ip}`, 30, 60 * 1000);
+            if (limited) {
+                return NextResponse.json(
+                    { status: 'error', message: 'Too many requests' },
+                    { status: 429 }
+                );
+            }
+        }
+
         await prisma.$queryRaw`SELECT 1`;
         return NextResponse.json({
             status: 'ok',

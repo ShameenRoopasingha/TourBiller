@@ -205,6 +205,11 @@ describe('BitgardWeb <-> Vigil Security & Subscription Mitigations', () => {
 
         it('authenticates Bearer JWT and enforces allowed roles', async () => {
             (auth as jest.Mock).mockResolvedValue(null);
+            (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+                tokenVersion: 0,
+                companyId: 'comp-1',
+                role: 'DRIVER',
+            });
             const driverToken = jwt.sign(
                 { id: 'drv-1', companyId: 'comp-1', role: 'DRIVER' },
                 getJwtSecret(),
