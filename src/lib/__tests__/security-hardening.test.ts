@@ -798,7 +798,7 @@ describe('BitgardWeb <-> Vigil Security & Subscription Mitigations', () => {
             expect(noEnv.status).toBe(500);
 
             (prisma.$queryRaw as jest.Mock).mockResolvedValueOnce([{ '?column?': 1 }]);
-            const ka = await keepaliveGET();
+            const ka = await keepaliveGET(new Request('http://localhost/api/keepalive'));
             expect(ka.status).toBe(200);
         });
 
