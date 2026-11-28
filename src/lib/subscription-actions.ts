@@ -19,11 +19,11 @@ function resolveBitgardPortalOrigin(): string {
     const rawUrl =
         process.env.BITGARD_PORTAL_API_URL?.trim() ||
         process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL?.trim() ||
-        'https://bitgard.vercel.app/products/vigil';
+        'https://bitgard.tech/products/vigil';
     try {
         return new URL(rawUrl).origin;
     } catch {
-        return 'https://bitgard.vercel.app';
+        return 'https://bitgard.tech';
     }
 }
 
@@ -52,7 +52,7 @@ export async function cancelCompanySubscription(
 
     const portalUrl =
         process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL?.trim() ||
-        'https://bitgard.vercel.app/products/vigil';
+        'https://bitgard.tech/products/vigil';
 
     try {
         const sub = await prisma.subscription.findUnique({

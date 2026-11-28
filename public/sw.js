@@ -1,4 +1,4 @@
-// Service Worker for TourBiller Background Dispatch Alerts
+// Service Worker for Vigil Background Dispatch Alerts
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();

@@ -1,7 +1,7 @@
-# TourBiller System Knowledge Base & Rules
+# Vigil System Knowledge Base & Rules
 
 ## 1. Company & System Information
-- **System Name:** TourBiller (also known as VIGIL AI)
+- **System Name:** Vigil (VIGIL AI)
 - **Currency:** Default is LKR (Sri Lankan Rupees).
 - **Purpose:** A comprehensive smart travel management system handling fleet, customers, bookings, and billing.
 

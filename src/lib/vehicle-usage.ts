@@ -3,11 +3,11 @@ import { prisma } from '@/lib/prisma';
 
 function resolveBitgardOrigin(): string {
     const raw =
-        process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL?.trim() || 'https://bitgard.vercel.app';
+        process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL?.trim() || 'https://bitgard.tech';
     try {
         return new URL(raw).origin;
     } catch {
-        return 'https://bitgard.vercel.app';
+        return 'https://bitgard.tech';
     }
 }
 

@@ -1,5 +1,5 @@
 /**
- * Centralized Date & Time Utilities for TourBiller (VIGIL)
+ * Centralized Date & Time Utilities for Vigil
  * 
  * Ensures consistent timezone handling (Asia/Colombo / Sri Lanka Standard Time UTC+05:30)
  * across both Server Components (Node.js runtime) and Client Components.

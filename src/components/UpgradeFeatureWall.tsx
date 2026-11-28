@@ -16,7 +16,7 @@ export function UpgradeFeatureWall({
     description,
     requiredTier = 'Professional',
     currentPlan = 'Starter',
-    upgradeHref = 'https://bitgard.vercel.app/checkout/vigil?tier=professional',
+    upgradeHref = 'https://bitgard.tech/checkout/vigil?tier=professional',
 }: UpgradeFeatureWallProps) {
     return (
         <div className="max-w-2xl mx-auto my-8 rounded-2xl border border-amber-500/30 bg-card/80 backdrop-blur-xl p-6 sm:p-8 shadow-xl space-y-5">

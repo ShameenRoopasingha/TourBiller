@@ -18,7 +18,7 @@ import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 
 export default function ForgotPasswordPage() {
-    const bitgardPortalUrl = process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.vercel.app/products/vehicle-hire';
+    const bitgardPortalUrl = process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.tech/products/vigil';
     const [email, setEmail] = useState('');
     const [loading, setLoading] = useState(false);
     const [success, setSuccess] = useState(false);

@@ -3,9 +3,9 @@ import bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();
 
-const DEMO_COMPANY_ID = 'tourbiller-demo-company';
-const DEMO_ADMIN_EMAIL = 'demo-admin@tourbiller.local';
-const DEMO_DRIVER_EMAIL = 'demo-driver@tourbiller.local';
+const DEMO_COMPANY_ID = 'vigil-demo-company';
+const DEMO_ADMIN_EMAIL = 'demo-admin@vigil.local';
+const DEMO_DRIVER_EMAIL = 'demo-driver@vigil.local';
 const DEMO_PASSWORD = 'DemoPass123!';
 const DEMO_VEHICLE_NO = 'WP-CAA-0001';
 const DEMO_CUSTOMER_NAME = 'Amaya Perera';
@@ -27,29 +27,29 @@ async function main() {
     const company = await prisma.businessProfile.upsert({
         where: { id: DEMO_COMPANY_ID },
         update: {
-            companyName: 'TourBiller Demo Transport',
+            companyName: 'Vigil Demo Transport',
             address: '18 Lake Road, Colombo',
             phone: '+94 11 555 0100',
-            email: 'hello@tourbiller.local',
-            website: 'https://tourbiller.local',
+            email: 'hello@vigil.local',
+            website: 'https://vigil.local',
             usdRate: 300,
             bankName: 'Demo Bank',
             bankBranch: 'Colombo Fort',
             bankAccountNo: '0001234567',
-            bankAccountName: 'TourBiller Demo Transport',
+            bankAccountName: 'Vigil Demo Transport',
         },
         create: {
             id: DEMO_COMPANY_ID,
-            companyName: 'TourBiller Demo Transport',
+            companyName: 'Vigil Demo Transport',
             address: '18 Lake Road, Colombo',
             phone: '+94 11 555 0100',
-            email: 'hello@tourbiller.local',
-            website: 'https://tourbiller.local',
+            email: 'hello@vigil.local',
+            website: 'https://vigil.local',
             usdRate: 300,
             bankName: 'Demo Bank',
             bankBranch: 'Colombo Fort',
             bankAccountNo: '0001234567',
-            bankAccountName: 'TourBiller Demo Transport',
+            bankAccountName: 'Vigil Demo Transport',
         },
     });
 
@@ -78,7 +78,7 @@ async function main() {
     });
 
     const customer = await prisma.customer.upsert({
-        where: { id: 'tourbiller-demo-customer' },
+        where: { id: 'vigil-demo-customer' },
         update: {
             companyId: company.id,
             name: DEMO_CUSTOMER_NAME,
@@ -87,7 +87,7 @@ async function main() {
             address: '24 Flower Road, Colombo 07',
         },
         create: {
-            id: 'tourbiller-demo-customer',
+            id: 'vigil-demo-customer',
             companyId: company.id,
             name: DEMO_CUSTOMER_NAME,
             mobile: '+94 77 123 4567',
@@ -317,7 +317,7 @@ async function main() {
     });
 
     const booking = await prisma.booking.upsert({
-        where: { id: 'tourbiller-demo-booking' },
+        where: { id: 'vigil-demo-booking' },
         update: {
             companyId: company.id,
             vehicleNo: vehicle.vehicleNo,
@@ -331,7 +331,7 @@ async function main() {
             driverId: driver.id,
         },
         create: {
-            id: 'tourbiller-demo-booking',
+            id: 'vigil-demo-booking',
             companyId: company.id,
             vehicleNo: vehicle.vehicleNo,
             customerName: customer.name,
@@ -346,7 +346,7 @@ async function main() {
     });
 
     const bill = await prisma.bill.upsert({
-        where: { id: 'tourbiller-demo-bill' },
+        where: { id: 'vigil-demo-bill' },
         update: {
             companyId: company.id,
             vehicleNo: vehicle.vehicleNo,
@@ -373,7 +373,7 @@ async function main() {
             ]),
         },
         create: {
-            id: 'tourbiller-demo-bill',
+            id: 'vigil-demo-bill',
             companyId: company.id,
             vehicleNo: vehicle.vehicleNo,
             customerName: customer.name,
@@ -401,7 +401,7 @@ async function main() {
     });
 
     const quotation = await prisma.quotation.upsert({
-        where: { id: 'tourbiller-demo-quotation' },
+        where: { id: 'vigil-demo-quotation' },
         update: {
             companyId: company.id,
             tourScheduleId: schedule.id,
@@ -435,7 +435,7 @@ async function main() {
             driverId: driver.id,
         },
         create: {
-            id: 'tourbiller-demo-quotation',
+            id: 'vigil-demo-quotation',
             companyId: company.id,
             tourScheduleId: schedule.id,
             customerName: customer.name,
@@ -470,7 +470,7 @@ async function main() {
     });
 
     const expense = await prisma.vehicleExpense.upsert({
-        where: { id: 'tourbiller-demo-expense' },
+        where: { id: 'vigil-demo-expense' },
         update: {
             companyId: company.id,
             vehicleNo: vehicle.vehicleNo,
@@ -483,7 +483,7 @@ async function main() {
             expenseType: 'COMPANY',
         },
         create: {
-            id: 'tourbiller-demo-expense',
+            id: 'vigil-demo-expense',
             companyId: company.id,
             vehicleNo: vehicle.vehicleNo,
             amount: 8500,
@@ -497,7 +497,7 @@ async function main() {
     });
 
     await prisma.tripActivity.upsert({
-        where: { id: 'tourbiller-demo-trip-activity' },
+        where: { id: 'vigil-demo-trip-activity' },
         update: {
             companyId: company.id,
             bookingId: booking.id,
@@ -507,7 +507,7 @@ async function main() {
             expenseId: expense.id,
         },
         create: {
-            id: 'tourbiller-demo-trip-activity',
+            id: 'vigil-demo-trip-activity',
             companyId: company.id,
             bookingId: booking.id,
             driverId: driver.id,
@@ -518,12 +518,12 @@ async function main() {
     });
 
     await prisma.passwordResetToken.upsert({
-        where: { token: 'tourbiller-demo-expired-reset-token' },
+        where: { token: 'vigil-demo-expired-reset-token' },
         update: { email: admin.email, expires: new Date(0) },
-        create: { email: admin.email, token: 'tourbiller-demo-expired-reset-token', expires: new Date(0) },
+        create: { email: admin.email, token: 'vigil-demo-expired-reset-token', expires: new Date(0) },
     });
 
-    console.log('Demo records are ready for TourBiller Demo Transport.');
+    console.log('Demo records are ready for Vigil Demo Transport.');
     console.log(`Admin login: ${DEMO_ADMIN_EMAIL} / ${DEMO_PASSWORD}`);
     console.log(`Driver login: ${DEMO_DRIVER_EMAIL} / ${DEMO_PASSWORD}`);
     console.log(`Seeded records include bill ${bill.billNumber} and quotation ${quotation.quotationNumber}.`);

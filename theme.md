@@ -1,5 +1,5 @@
 # ==============================================================================
-# MASTER SYSTEM SPECIFICATION: TOURBILLER (VIGIL TOUR MANAGEMENT PLATFORM)
+# MASTER SYSTEM SPECIFICATION: VIGIL (VIGIL TOUR MANAGEMENT PLATFORM)
 # ==============================================================================
 # ARCHITECTURAL BASELINE: BitgardWeb Dual-Theme Design System
 # DAY THEME: Alabaster Silk & Titanium Ceramic (#FBF9F5 / #EFECE6 / Matte Orange #E8732A)
@@ -10,7 +10,7 @@
 
 ## 1. System Vision & Unified Multi-Surface Architecture
 
-TourBiller (branded as **VIGIL**) operates as a single unified multi-surface platform servicing three form factors from the same codebase:
+**VIGIL** operates as a single unified multi-surface platform servicing three form factors from the same codebase:
 1. **Admin Desktop App**: Native Windows desktop binary compiled using Tauri v2 wrapping the Next.js frontend with low-latency hardware access and fleet radar monitoring.
 2. **Admin Mobile App**: Cross-platform mobile binary (Android APK & iOS) compiled via Tauri v2 or run as a standalone responsive PWA for fleet owners on the go.
 3. **Driver Mobile App**: Streamlined, high-contrast, touch-optimized field driver interface accessible via mobile web / PWA or Tauri Android build at `/driver/active-tour`.
@@ -74,4 +74,4 @@ The Bitgard design language bridges high-tech tactical control-room aesthetics a
   - Smooth native `document.startViewTransition` with spring-physics animated rotating `Sun` (amber/orange) and `Moon` (Matte Orange) icons.
 
 ---
-*TourBiller / VIGIL Dual-Theme (Day & Night) Specification.*
+*VIGIL Dual-Theme (Day & Night) Specification.*

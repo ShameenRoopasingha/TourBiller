@@ -346,7 +346,7 @@ function ResetPasswordContent() {
                                             <span className="text-[11px] text-slate-400">
                                                 Admin account on Bitgard?{' '}
                                                 <a 
-                                                    href={process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.vercel.app/products/vehicle-hire'}
+                                                    href={process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.tech/products/vigil'}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
                                                     className="font-semibold text-primary hover:text-primary-300 underline inline-flex items-center gap-0.5"

@@ -61,7 +61,7 @@ async function SettingsContent() {
     ]);
 
     const portalUrl =
-        process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.vercel.app/products/vigil';
+        process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.tech/products/vigil';
 
     const billingCycleLabel = formatBillingCycleLabel(subStatus.billingCycle, subStatus.isLifetime);
     const periodStartFormatted = formatBillingDate(subStatus.currentPeriodStart);

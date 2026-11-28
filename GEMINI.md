@@ -1,4 +1,4 @@
-# Project Architectural & Design Guidelines: TourBiller (Vigil Tour Management Platform)
+# Project Architectural & Design Guidelines: Vigil (Vigil Tour Management Platform)
 
 ## 1. Dual Audience Principle (Local & International)
 This platform is actively used by:

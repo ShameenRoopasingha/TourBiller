@@ -21,7 +21,7 @@ export default async function SubscriptionRequiredPage() {
   }
 
   const portalUrl =
-    process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.vercel.app/products/vigil';
+    process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.tech/products/vigil';
 
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-6">
