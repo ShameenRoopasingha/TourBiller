@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { requestCache } from '@/lib/request-cache';
 
 export type TierName = 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE';
 export type BillingCycleName = 'MONTHLY' | 'ANNUAL' | 'LIFETIME';
@@ -242,7 +243,7 @@ export function evaluateSubscriptionRecord(
     };
 }
 
-export async function getCompanySubscriptionStatus(companyId: string) {
+export const getCompanySubscriptionStatus = requestCache(async (companyId: string) => {
     const enforcementActive = isSubscriptionEnforcementEnabled();
     let sub = null;
     try {
@@ -264,7 +265,7 @@ export async function getCompanySubscriptionStatus(companyId: string) {
         ...evaluation,
         entitlements,
     };
-}
+});
 
 export type EntitlementCheckResult =
     | {

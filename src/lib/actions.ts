@@ -9,6 +9,13 @@ import { requireAdmin, requireAuth } from '@/lib/auth-guard';
 import { formatActionError } from '@/lib/error-handler';
 import { checkTierFeature } from '@/lib/subscription';
 import { recordAuditLog } from '@/lib/audit';
+import { requestCache } from '@/lib/request-cache';
+
+const findBusinessProfileForRequest = requestCache((companyId: string) =>
+  prisma.businessProfile.findUnique({
+    where: { id: companyId },
+  })
+);
 
 /**
  * Create a new bill
@@ -386,9 +393,7 @@ export async function getBusinessProfile(): Promise<ActionResult<BusinessProfile
       return { success: false, error: authCheck.error };
     }
 
-    const profile = await prisma.businessProfile.findUnique({
-      where: { id: authCheck.companyId },
-    });
+    const profile = await findBusinessProfileForRequest(authCheck.companyId);
 
     if (!profile) {
       return { success: false, error: 'Business profile not found' };

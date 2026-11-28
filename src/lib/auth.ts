@@ -12,6 +12,7 @@ import {
     verifyTrustedDeviceToken,
 } from '@/lib/mfa';
 import { recordAuditLog } from '@/lib/audit';
+import { requestCache } from '@/lib/request-cache';
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
     providers: [
@@ -175,10 +176,28 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 token.name = user.name;
                 token.email = user.email;
             } else if (typeof token.id === 'string' && typeof token.companyId === 'string' && !token.revoked) {
-                const dbUser = await prisma.user.findUnique({
-                    where: { id: token.id },
-                    select: { tokenVersion: true, role: true, companyId: true },
-                });
+                const tokenDeviceId =
+                    typeof token.deviceId === 'string' ? token.deviceId.trim() : '';
+                const shouldSpeculativelyCheckWorkstation =
+                    isAdminOrOwnerRole(String(token.role || '')) && tokenDeviceId.length > 0;
+
+                const [dbUser, initialWorkstation] = await Promise.all([
+                    prisma.user.findUnique({
+                        where: { id: token.id },
+                        select: { tokenVersion: true, role: true, companyId: true },
+                    }),
+                    shouldSpeculativelyCheckWorkstation
+                        ? prisma.activeWorkstation.findUnique({
+                              where: {
+                                  companyId_deviceId: {
+                                      companyId: token.companyId,
+                                      deviceId: tokenDeviceId,
+                                  },
+                              },
+                              select: { status: true },
+                          })
+                        : Promise.resolve(undefined),
+                ]);
 
                 const tokenVersionMismatch =
                     typeof token.tokenVersion === 'number' &&
@@ -198,16 +217,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 token.role = dbUser.role;
                 token.companyId = dbUser.companyId;
 
-                if (isAdminOrOwnerRole(dbUser.role) && typeof token.deviceId === 'string' && token.deviceId.trim()) {
-                    const workstation = await prisma.activeWorkstation.findUnique({
-                        where: {
-                            companyId_deviceId: {
-                                companyId: dbUser.companyId,
-                                deviceId: token.deviceId,
-                            },
-                        },
-                        select: { status: true },
-                    });
+                if (isAdminOrOwnerRole(dbUser.role) && tokenDeviceId.length > 0) {
+                    const needsRequery =
+                        initialWorkstation === undefined ||
+                        dbUser.companyId !== String(token.companyId);
+                    const workstation = needsRequery
+                        ? await prisma.activeWorkstation.findUnique({
+                              where: {
+                                  companyId_deviceId: {
+                                      companyId: dbUser.companyId,
+                                      deviceId: tokenDeviceId,
+                                  },
+                              },
+                              select: { status: true },
+                          })
+                        : initialWorkstation;
 
                     if (!workstation || workstation.status !== 'ACTIVE') {
                         token.revoked = true;
@@ -270,3 +294,5 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         signIn: '/login',
     },
 });
+
+export const cachedAuth = requestCache(() => auth());

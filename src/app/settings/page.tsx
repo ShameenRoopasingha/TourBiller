@@ -3,7 +3,7 @@ import { Loader2, UserCircle, Briefcase, CreditCard, Crown, CalendarClock, Repea
 import { getBusinessProfile } from '@/lib/actions';
 import { BusinessProfileForm } from '@/components/BusinessProfileForm';
 import ProfileForm from '@/components/ProfileForm';
-import { auth } from '@/lib/auth';
+import { cachedAuth } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { prisma } from '@/lib/prisma';
@@ -35,7 +35,7 @@ function formatBillingCycleLabel(cycle: 'MONTHLY' | 'ANNUAL' | 'LIFETIME' | null
 }
 
 async function SettingsContent() {
-    const session = await auth();
+    const session = await cachedAuth();
 
     if (!session || !session.user || !session.user.email) {
         redirect('/login');
@@ -49,16 +49,16 @@ async function SettingsContent() {
         redirect('/login');
     }
 
-    const result = await getBusinessProfile();
-    const profile = result.success ? result.data : undefined;
     const isAdmin = user.role === 'ADMIN' || user.role === 'OWNER';
 
-    const [subStatus, vehicleCount, adminCount, activeWorkstations] = await Promise.all([
+    const [result, subStatus, vehicleCount, adminCount, activeWorkstations] = await Promise.all([
+        getBusinessProfile(),
         getCompanySubscriptionStatus(user.companyId),
         prisma.vehicle.count({ where: { companyId: user.companyId } }),
         prisma.user.count({ where: { companyId: user.companyId, role: { in: ['ADMIN', 'OWNER'] } } }),
         isAdmin ? listActiveWorkstations(user.companyId) : Promise.resolve([]),
     ]);
+    const profile = result.success ? result.data : undefined;
 
     const portalUrl =
         process.env.NEXT_PUBLIC_BITGARD_PORTAL_URL || 'https://bitgard.tech/products/vigil';

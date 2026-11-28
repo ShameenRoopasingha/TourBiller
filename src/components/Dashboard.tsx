@@ -22,13 +22,15 @@ import {
 } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 
-import { auth } from '@/lib/auth';
+import { cachedAuth } from '@/lib/auth';
 
 export async function Dashboard() {
-    const session = await auth();
+    const [session, result, profileResult] = await Promise.all([
+        cachedAuth(),
+        getDashboardStats(),
+        getBusinessProfile(),
+    ]);
     const isAdmin = (session?.user as { role?: string })?.role === 'ADMIN';
-    const result = await getDashboardStats();
-    const profileResult = await getBusinessProfile();
     const businessProfile = profileResult.success ? profileResult.data : null;
     const showCurrencyOnboarding = isAdmin && businessProfile && !businessProfile.currencyConfigured;
 

@@ -3,16 +3,21 @@
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { isAdminOrOwnerRole } from '@/lib/crypto-utils';
+import { requestCache } from '@/lib/request-cache';
 
-type AuthGuardResult = {
-    authorized: true;
-    userId: string;
-    role: string;
-    companyId: string;
-} | {
-    authorized: false;
-    error: string;
-};
+const getRequestAuth = requestCache(() => auth());
+
+type AuthGuardResult =
+    | {
+          authorized: true;
+          userId: string;
+          role: string;
+          companyId: string;
+      }
+    | {
+          authorized: false;
+          error: string;
+      };
 
 type SessionUserClaims = {
     email?: string;
@@ -23,18 +28,35 @@ type SessionUserClaims = {
     tokenVersion?: number;
 };
 
-async function resolveVerifiedSessionUser(): Promise<AuthGuardResult> {
-    const session = await auth();
+const resolveVerifiedSessionUser = requestCache(async (): Promise<AuthGuardResult> => {
+    const session = await getRequestAuth();
     const user = session?.user as SessionUserClaims | undefined;
 
     if (!user?.email || !user?.id || !user?.companyId) {
         return { authorized: false, error: 'Not authenticated' };
     }
 
-    const dbUser = await prisma.user.findUnique({
-        where: { id: user.id },
-        select: { role: true, companyId: true, tokenVersion: true },
-    });
+    const tokenDeviceId = typeof user.deviceId === 'string' ? user.deviceId.trim() : '';
+    const speculativeWorkstationCheck =
+        isAdminOrOwnerRole(String(user.role || '')) && tokenDeviceId.length > 0;
+
+    const [dbUser, initialWorkstation] = await Promise.all([
+        prisma.user.findUnique({
+            where: { id: user.id },
+            select: { role: true, companyId: true, tokenVersion: true },
+        }),
+        speculativeWorkstationCheck
+            ? prisma.activeWorkstation.findUnique({
+                  where: {
+                      companyId_deviceId: {
+                          companyId: user.companyId,
+                          deviceId: tokenDeviceId,
+                      },
+                  },
+                  select: { status: true },
+              })
+            : Promise.resolve(undefined),
+    ]);
 
     if (!dbUser) {
         return { authorized: false, error: 'Not authenticated' };
@@ -44,16 +66,20 @@ async function resolveVerifiedSessionUser(): Promise<AuthGuardResult> {
         return { authorized: false, error: 'Session revoked. Please sign in again.' };
     }
 
-    if (isAdminOrOwnerRole(dbUser.role) && user.deviceId) {
-        const workstation = await prisma.activeWorkstation.findUnique({
-            where: {
-                companyId_deviceId: {
-                    companyId: dbUser.companyId,
-                    deviceId: user.deviceId,
-                },
-            },
-            select: { status: true },
-        });
+    if (isAdminOrOwnerRole(dbUser.role) && tokenDeviceId.length > 0) {
+        const needsRequery =
+            initialWorkstation === undefined || dbUser.companyId !== user.companyId;
+        const workstation = needsRequery
+            ? await prisma.activeWorkstation.findUnique({
+                  where: {
+                      companyId_deviceId: {
+                          companyId: dbUser.companyId,
+                          deviceId: tokenDeviceId,
+                      },
+                  },
+                  select: { status: true },
+              })
+            : initialWorkstation;
 
         if (!workstation || workstation.status !== 'ACTIVE') {
             return { authorized: false, error: 'Workstation revoked. Please sign in again.' };
@@ -66,7 +92,7 @@ async function resolveVerifiedSessionUser(): Promise<AuthGuardResult> {
         role: dbUser.role,
         companyId: dbUser.companyId,
     };
-}
+});
 
 /**
  * Check if the current user is an authenticated admin or workspace owner.
@@ -92,4 +118,3 @@ export async function requireAdmin(): Promise<AuthGuardResult> {
 export async function requireAuth(): Promise<AuthGuardResult> {
     return resolveVerifiedSessionUser();
 }
-

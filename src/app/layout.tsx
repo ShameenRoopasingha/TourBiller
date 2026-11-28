@@ -8,7 +8,7 @@ import { SidebarProvider, SidebarInset, SidebarTrigger } from '@/components/ui/s
 import { ThemeProvider } from '@/components/ThemeProvider'
 import { UnsavedChangesProvider } from '@/components/UnsavedChangesProvider'
 import { SessionProvider } from '@/components/SessionProvider'
-import { auth } from '@/lib/auth'
+import { cachedAuth } from '@/lib/auth'
 import { getCompanySubscriptionStatus } from '@/lib/subscription'
 import { PageTransition } from '@/components/PageTransition'
 import { NotificationBell } from '@/components/NotificationBell'
@@ -83,8 +83,7 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode
 }) {
-  const session = await auth();
-  const cookieStore = await cookies();
+  const [session, cookieStore] = await Promise.all([cachedAuth(), cookies()]);
   const defaultOpen = cookieStore.get('sidebar_state')?.value !== 'false';
   const sessionCompanyId = (session?.user as { companyId?: string } | undefined)?.companyId;
   const subStatus = sessionCompanyId ? await getCompanySubscriptionStatus(sessionCompanyId) : null;
