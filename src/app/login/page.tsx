@@ -85,6 +85,7 @@ export default function LoginPage() {
     const [rememberDevice, setRememberDevice] = useState(true);
     const [mfaRequired, setMfaRequired] = useState(false);
     const [totpCode, setTotpCode] = useState('');
+    const [trustDevice, setTrustDevice] = useState(true);
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
     const [seatConflict, setSeatConflict] = useState<{
@@ -167,7 +168,7 @@ export default function LoginPage() {
                 body: JSON.stringify({
                     email: cleanEmail,
                     password,
-                    ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+                    ...(totpCode.trim() ? { totpCode: totpCode.trim(), trustDevice } : {}),
                     deviceId,
                     deviceLabel,
                     platform,
@@ -637,6 +638,18 @@ export default function LoginPage() {
                                         disabled={loading}
                                         className="w-full h-10 px-3 rounded-xl bg-[#06070A]/90 border border-emerald-500/40 text-slate-100 placeholder:text-slate-500 text-xs sm:text-sm font-mono tracking-widest focus:outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/20"
                                     />
+                                    <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={trustDevice}
+                                            onChange={(e) => setTrustDevice(e.target.checked)}
+                                            disabled={loading}
+                                            className="h-3.5 w-3.5 rounded bg-[#06070A] border-emerald-500/40 text-emerald-500 focus:ring-emerald-500/30 cursor-pointer"
+                                        />
+                                        <span className="text-[11px] text-emerald-200/90">
+                                            Trust this device for 30 days (don&apos;t ask on this browser)
+                                        </span>
+                                    </label>
                                 </motion.div>
                             )}
 

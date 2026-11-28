@@ -5,7 +5,12 @@ import { prisma } from '@/lib/prisma';
 import { checkDistributedRateLimit } from '@/lib/rate-limit';
 import { registerOrSwitchWorkstation } from '@/lib/workstations';
 import { isAdminOrOwnerRole } from '@/lib/crypto-utils';
-import { verifyMfaChallengeAgainstUser } from '@/lib/mfa';
+import {
+    TRUSTED_DEVICE_COOKIE_NAME,
+    parseCookieValue,
+    verifyMfaChallengeAgainstUser,
+    verifyTrustedDeviceToken,
+} from '@/lib/mfa';
 import { recordAuditLog } from '@/lib/audit';
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
@@ -20,7 +25,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 deviceLabel: { label: 'Device Label', type: 'text' },
                 deactivateWorkstationId: { label: 'Deactivate Workstation ID', type: 'text' },
             },
-            async authorize(credentials) {
+            async authorize(credentials, request) {
                 if (!credentials?.email || !credentials?.password) {
                     return null;
                 }
@@ -50,36 +55,51 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
                 if (!passwordMatch) return null;
 
+                const rawDeviceId = credentials.deviceId ? String(credentials.deviceId).trim() : '';
                 let consumedBackupHashes: string[] | null = null;
                 if (user.mfaEnabled) {
-                    const mfaRl = await checkDistributedRateLimit(
-                        `mfa-auth:${user.id}`,
-                        8,
-                        15 * 60 * 1000
-                    );
-                    if (mfaRl.limited) {
-                        throw new Error('Too many authenticator attempts. Please try again later.');
-                    }
-
                     const rawTotp = credentials.totpCode ? String(credentials.totpCode).trim() : '';
                     if (!rawTotp) {
-                        return null;
-                    }
+                        const trustedCookie = parseCookieValue(
+                            request?.headers?.get('cookie'),
+                            TRUSTED_DEVICE_COOKIE_NAME
+                        );
+                        const isTrustedDevice =
+                            rawDeviceId.length >= 8 &&
+                            verifyTrustedDeviceToken({
+                                token: trustedCookie,
+                                userId: user.id,
+                                deviceId: rawDeviceId,
+                                tokenVersion: user.tokenVersion,
+                                mfaSecret: user.mfaSecret,
+                            });
+                        if (!isTrustedDevice) {
+                            return null;
+                        }
+                    } else {
+                        const mfaRl = await checkDistributedRateLimit(
+                            `mfa-auth:${user.id}`,
+                            8,
+                            15 * 60 * 1000
+                        );
+                        if (mfaRl.limited) {
+                            throw new Error('Too many authenticator attempts. Please try again later.');
+                        }
 
-                    const mfaCheck = verifyMfaChallengeAgainstUser({
-                        encryptedSecret: user.mfaSecret,
-                        backupHashes: user.mfaBackupCodes || [],
-                        code: rawTotp,
-                    });
-                    if (!mfaCheck.valid) {
-                        return null;
-                    }
-                    if (mfaCheck.usedBackupCode) {
-                        consumedBackupHashes = mfaCheck.remainingHashes;
+                        const mfaCheck = verifyMfaChallengeAgainstUser({
+                            encryptedSecret: user.mfaSecret,
+                            backupHashes: user.mfaBackupCodes || [],
+                            code: rawTotp,
+                        });
+                        if (!mfaCheck.valid) {
+                            return null;
+                        }
+                        if (mfaCheck.usedBackupCode) {
+                            consumedBackupHashes = mfaCheck.remainingHashes;
+                        }
                     }
                 }
 
-                const rawDeviceId = credentials.deviceId ? String(credentials.deviceId).trim() : '';
                 const rawDeviceLabel = credentials.deviceLabel
                     ? String(credentials.deviceLabel).trim()
                     : 'Workstation Browser';

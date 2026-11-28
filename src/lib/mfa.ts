@@ -207,6 +207,110 @@ export function verifyAndConsumeBackupCode(
     return { matched: true, remainingHashes };
 }
 
+export const TRUSTED_DEVICE_COOKIE_NAME = 'vigil_trusted_device';
+export const TRUSTED_DEVICE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days
+
+function getTrustedDeviceSigningKey(): Buffer {
+    return crypto
+        .createHash('sha256')
+        .update('vigil-trusted-device-v1:')
+        .update(getMfaEncryptionKey())
+        .digest();
+}
+
+export function parseCookieValue(
+    cookieHeader: string | null | undefined,
+    name: string
+): string | undefined {
+    if (!cookieHeader) return undefined;
+    const prefix = `${name}=`;
+    for (const part of cookieHeader.split(';')) {
+        const trimmed = part.trim();
+        if (trimmed.startsWith(prefix)) {
+            return decodeURIComponent(trimmed.slice(prefix.length));
+        }
+    }
+    return undefined;
+}
+
+export function createTrustedDeviceToken(params: {
+    userId: string;
+    deviceId: string;
+    tokenVersion: number;
+    mfaSecret: string | null;
+    nowSeconds?: number;
+}): string {
+    const nowSec = params.nowSeconds ?? Math.floor(Date.now() / 1000);
+    const payload = {
+        u: params.userId,
+        d: hashOpaqueToken(params.deviceId).slice(0, 16),
+        tv: params.tokenVersion,
+        ms: hashOpaqueToken(params.mfaSecret || 'none').slice(0, 12),
+        exp: nowSec + TRUSTED_DEVICE_MAX_AGE_SECONDS,
+    };
+    const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sigB64 = crypto
+        .createHmac('sha256', getTrustedDeviceSigningKey())
+        .update(payloadB64, 'utf8')
+        .digest('base64url');
+    return `${payloadB64}.${sigB64}`;
+}
+
+export function verifyTrustedDeviceToken(params: {
+    token: string | null | undefined;
+    userId: string;
+    deviceId: string;
+    tokenVersion: number;
+    mfaSecret: string | null;
+    nowSeconds?: number;
+}): boolean {
+    if (!params.token || !params.deviceId || params.deviceId.trim().length < 8) {
+        return false;
+    }
+
+    const parts = params.token.split('.');
+    if (parts.length !== 2) return false;
+    const [payloadB64, sigB64] = parts;
+    if (!payloadB64 || !sigB64) return false;
+
+    const expectedSig = crypto
+        .createHmac('sha256', getTrustedDeviceSigningKey())
+        .update(payloadB64, 'utf8')
+        .digest('base64url');
+
+    if (!timingSafeEqualStrings(sigB64, expectedSig)) {
+        return false;
+    }
+
+    try {
+        const parsed = JSON.parse(
+            Buffer.from(payloadB64, 'base64url').toString('utf8')
+        ) as {
+            u?: unknown;
+            d?: unknown;
+            tv?: unknown;
+            ms?: unknown;
+            exp?: unknown;
+        };
+
+        const nowSec = params.nowSeconds ?? Math.floor(Date.now() / 1000);
+        const expectedDeviceHash = hashOpaqueToken(params.deviceId).slice(0, 16);
+        const expectedSecretHash = hashOpaqueToken(params.mfaSecret || 'none').slice(0, 12);
+
+        return (
+            parsed.u === params.userId &&
+            parsed.d === expectedDeviceHash &&
+            parsed.tv === params.tokenVersion &&
+            parsed.ms === expectedSecretHash &&
+            typeof parsed.exp === 'number' &&
+            Number.isFinite(parsed.exp) &&
+            parsed.exp > nowSec
+        );
+    } catch {
+        return false;
+    }
+}
+
 export function verifyMfaChallengeAgainstUser(params: {
     encryptedSecret: string | null;
     backupHashes: string[];

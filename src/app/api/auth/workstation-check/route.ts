@@ -6,12 +6,20 @@ import { checkDistributedRateLimit } from '@/lib/rate-limit';
 import { getClientIp, hashIpAddress } from '@/lib/crypto-utils';
 import { registerOrSwitchWorkstation } from '@/lib/workstations';
 import { recordAuditLog } from '@/lib/audit';
-import { verifyMfaChallengeAgainstUser } from '@/lib/mfa';
+import {
+    TRUSTED_DEVICE_COOKIE_NAME,
+    TRUSTED_DEVICE_MAX_AGE_SECONDS,
+    createTrustedDeviceToken,
+    parseCookieValue,
+    verifyMfaChallengeAgainstUser,
+    verifyTrustedDeviceToken,
+} from '@/lib/mfa';
 
 const checkSchema = z.object({
     email: z.string().trim().email().max(254),
     password: z.string().min(1).max(200),
     totpCode: z.string().trim().max(32).optional(),
+    trustDevice: z.boolean().optional().default(false),
     deviceId: z.string().trim().min(8).max(120),
     deviceLabel: z.string().trim().max(120).optional().default('Workstation Browser'),
     platform: z.string().trim().max(80).optional(),
@@ -63,41 +71,58 @@ export async function POST(request: Request) {
             );
         }
 
+        let usedTrustedDeviceBypass = false;
         if (user.mfaEnabled) {
-            const mfaRl = await checkDistributedRateLimit(
-                `ws-mfa:${user.id}:${clientIp}`,
-                8,
-                15 * 60 * 1000
+            const trustedCookie = parseCookieValue(
+                request.headers.get('cookie'),
+                TRUSTED_DEVICE_COOKIE_NAME
             );
-            if (mfaRl.limited) {
-                return NextResponse.json(
-                    { allowed: false, error: 'Too many authenticator attempts. Please try again in 15 minutes.' },
-                    { status: 429 }
-                );
-            }
+            const isTrustedDevice = verifyTrustedDeviceToken({
+                token: trustedCookie,
+                userId: user.id,
+                deviceId: parsed.data.deviceId,
+                tokenVersion: user.tokenVersion,
+                mfaSecret: user.mfaSecret,
+            });
 
             if (!parsed.data.totpCode) {
-                return NextResponse.json({
-                    allowed: false,
-                    code: 'MFA_REQUIRED',
-                    mfaRequired: true,
-                });
-            }
-
-            const mfaCheck = verifyMfaChallengeAgainstUser({
-                encryptedSecret: user.mfaSecret,
-                backupHashes: user.mfaBackupCodes || [],
-                code: parsed.data.totpCode,
-            });
-            if (!mfaCheck.valid) {
-                return NextResponse.json(
-                    {
+                if (isTrustedDevice) {
+                    usedTrustedDeviceBypass = true;
+                } else {
+                    return NextResponse.json({
                         allowed: false,
-                        code: 'INVALID_MFA_CODE',
-                        error: 'Invalid 6-digit authenticator or backup code.',
-                    },
-                    { status: 401 }
+                        code: 'MFA_REQUIRED',
+                        mfaRequired: true,
+                    });
+                }
+            } else {
+                const mfaRl = await checkDistributedRateLimit(
+                    `ws-mfa:${user.id}:${clientIp}`,
+                    8,
+                    15 * 60 * 1000
                 );
+                if (mfaRl.limited) {
+                    return NextResponse.json(
+                        { allowed: false, error: 'Too many authenticator attempts. Please try again in 15 minutes.' },
+                        { status: 429 }
+                    );
+                }
+
+                const mfaCheck = verifyMfaChallengeAgainstUser({
+                    encryptedSecret: user.mfaSecret,
+                    backupHashes: user.mfaBackupCodes || [],
+                    code: parsed.data.totpCode,
+                });
+                if (!mfaCheck.valid) {
+                    return NextResponse.json(
+                        {
+                            allowed: false,
+                            code: 'INVALID_MFA_CODE',
+                            error: 'Invalid 6-digit authenticator or backup code.',
+                        },
+                        { status: 401 }
+                    );
+                }
             }
         }
 
@@ -133,12 +158,31 @@ export async function POST(request: Request) {
             });
         }
 
-        return NextResponse.json({
+        const response = NextResponse.json({
             allowed: true,
             workstationId: result.workstationId,
             maxWorkstations: result.maxWorkstations,
             planLabel: result.planLabel,
+            trustedDeviceBypass: usedTrustedDeviceBypass,
         });
+
+        if (user.mfaEnabled && parsed.data.totpCode && parsed.data.trustDevice) {
+            const token = createTrustedDeviceToken({
+                userId: user.id,
+                deviceId: parsed.data.deviceId,
+                tokenVersion: user.tokenVersion,
+                mfaSecret: user.mfaSecret,
+            });
+            response.cookies.set(TRUSTED_DEVICE_COOKIE_NAME, token, {
+                httpOnly: true,
+                sameSite: 'lax',
+                secure: process.env.NODE_ENV === 'production',
+                path: '/',
+                maxAge: TRUSTED_DEVICE_MAX_AGE_SECONDS,
+            });
+        }
+
+        return response;
     } catch (error) {
         console.error('Workstation check error:', error);
         return NextResponse.json(

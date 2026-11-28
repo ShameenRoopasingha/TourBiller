@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/auth-guard';
 import { enforceApiRateLimit } from '@/lib/api-rate-limit';
 import {
+    TRUSTED_DEVICE_COOKIE_NAME,
     buildOtpAuthUri,
     decryptMfaSecret,
     encryptMfaSecret,
@@ -331,5 +332,13 @@ export async function DELETE(req: Request) {
         ipAddress: hashIpAddress(getClientIp(req)),
     });
 
-    return NextResponse.json({ success: true, mfaEnabled: false });
+    const res = NextResponse.json({ success: true, mfaEnabled: false });
+    res.cookies.set(TRUSTED_DEVICE_COOKIE_NAME, '', {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 0,
+    });
+    return res;
 }
