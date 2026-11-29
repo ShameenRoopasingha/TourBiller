@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
@@ -18,7 +17,9 @@ export default defineConfig({
       use: { 
         ...devices['Desktop Chrome'],
         channel: 'chrome',
-        executablePath: 'C:\\Users\\shame\\Downloads\\chrome-win64\\chrome-win64\\chrome.exe'
+        launchOptions: {
+          executablePath: 'C:\\Users\\shame\\Downloads\\chrome-win64\\chrome-win64\\chrome.exe',
+        },
       },
     },
   ],

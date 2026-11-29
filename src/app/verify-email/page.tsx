@@ -22,13 +22,6 @@ function VerifyEmailContent() {
     const [status, setStatus] = useState<'idle' | 'verifying' | 'success' | 'error'>('idle');
     const [errorMessage, setErrorMessage] = useState('');
 
-    // If direct token link provided, auto-verify on mount
-    useEffect(() => {
-        if (tokenParam && emailParam && status === 'idle') {
-            handleVerify(emailParam, tokenParam);
-        }
-    }, [tokenParam, emailParam]);
-
     const handleVerify = async (targetEmail: string, codeOrToken: string) => {
         if (!targetEmail.trim()) {
             setErrorMessage('Please enter your email address.');
@@ -54,11 +47,21 @@ function VerifyEmailContent() {
                 setStatus('error');
                 setErrorMessage(res.error || 'Verification failed. The code may be invalid or expired.');
             }
-        } catch (err: any) {
+        } catch (err: unknown) {
             setStatus('error');
-            setErrorMessage(err?.message || 'A network error occurred. Please try again.');
+            setErrorMessage(err instanceof Error ? err.message : 'A network error occurred. Please try again.');
         }
     };
+
+    // If direct token link provided, auto-verify on mount
+    useEffect(() => {
+        if (tokenParam && emailParam && status === 'idle') {
+            queueMicrotask(() => {
+                void handleVerify(emailParam, tokenParam);
+            });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tokenParam, emailParam]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();

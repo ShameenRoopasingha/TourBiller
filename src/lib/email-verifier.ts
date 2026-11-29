@@ -120,9 +120,10 @@ export async function checkDomainMxRecords(domain: string, timeoutMs = 4000): Pr
 
     const records = await Promise.race([mxPromise, timeoutPromise]);
     return Array.isArray(records) && records.length > 0;
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const code = (error as { code?: string } | null)?.code;
     // If ENOTFOUND, ENODATA, or NXDOMAIN, domain definitely has no MX records
-    if (error?.code === 'ENOTFOUND' || error?.code === 'ENODATA' || error?.code === 'SERVFAIL') {
+    if (code === 'ENOTFOUND' || code === 'ENODATA' || code === 'SERVFAIL') {
       return false;
     }
     // For network timeouts or transient DNS glitches in dev, fallback to A-record check

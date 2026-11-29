@@ -104,7 +104,8 @@ export default function LoginPage() {
 
     // Handle NextAuth URL errors (e.g., session timeout or invalid callback)
     useEffect(() => {
-        if (urlError) {
+        if (!urlError) return;
+        queueMicrotask(() => {
             if (urlError === 'CredentialsSignin') {
                 setError('Invalid email or password. Please verify your credentials.');
             } else if (urlError === 'WorkstationRevoked') {
@@ -114,7 +115,7 @@ export default function LoginPage() {
             } else {
                 setError('Authentication required to access the requested console.');
             }
-        }
+        });
     }, [urlError]);
 
     // Read remembered workstation email
@@ -122,8 +123,10 @@ export default function LoginPage() {
         try {
             const savedEmail = localStorage.getItem('vigil_remembered_email');
             if (savedEmail) {
-                setEmail(savedEmail);
-                setRememberDevice(true);
+                queueMicrotask(() => {
+                    setEmail(savedEmail);
+                    setRememberDevice(true);
+                });
             }
         } catch {
             // Storage access restricted in certain iframe environments

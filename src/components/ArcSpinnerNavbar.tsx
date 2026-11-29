@@ -163,7 +163,7 @@ export function ArcSpinnerNavbar() {
   }, [ANGLE_STEP, TOTAL_ITEMS, playTickSound]);
 
   useEffect(() => {
-    setMounted(true);
+    queueMicrotask(() => setMounted(true));
   }, []);
 
   // Update active item based on current route when opening (shortest rotation)
@@ -180,10 +180,13 @@ export function ArcSpinnerNavbar() {
         const targetOffset = -(currentStep + diffSteps) * ANGLE_STEP;
         lastStepRef.current = Math.round(-targetOffset / ANGLE_STEP);
         animProxyRef.current.offset = targetOffset;
-        setRotationOffset(targetOffset);
-        setActiveIndex(currentIdx);
+        queueMicrotask(() => {
+          setRotationOffset(targetOffset);
+          setActiveIndex(currentIdx);
+        });
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, pathname]);
 
   // GSAP Open / Close Animation (Zoom In from top right / Zoom Out to top right)

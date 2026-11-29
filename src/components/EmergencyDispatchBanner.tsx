@@ -29,7 +29,8 @@ export function EmergencyDispatchBanner() {
         try {
             const stored = sessionStorage.getItem('vigil_silenced_alerts');
             if (stored) {
-                setSilencedIds(new Set(JSON.parse(stored)));
+                const parsed = JSON.parse(stored) as string[];
+                queueMicrotask(() => setSilencedIds(new Set(parsed)));
             }
         } catch {}
     }, []);
@@ -43,7 +44,7 @@ export function EmergencyDispatchBanner() {
                 const res = await fetch('/api/dashboard/notifications');
                 const data = await res.json();
                 if (data.success && data.data && isMounted) {
-                    const allAlerts: any[] = data.data.maintenanceAlerts || [];
+                    const allAlerts: UrgentAlert[] = data.data.maintenanceAlerts || [];
                     const activeUrgent: UrgentAlert[] = allAlerts.filter(
                         (a) => a.type === 'BREAKDOWN' || a.type === 'HANDOVER'
                     );

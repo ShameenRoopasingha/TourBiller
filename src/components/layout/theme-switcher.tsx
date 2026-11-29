@@ -2,14 +2,15 @@
 
 import { useTheme } from 'next-themes';
 import { Sun, Moon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { cn } from '@/lib/utils';
+
+const emptySubscribe = () => () => {};
 
 export function ThemeSwitcher({ className }: { className?: string } = {}) {
   const { resolvedTheme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
-  useEffect(() => setMounted(true), []);
   if (!mounted) {
     return <div className={cn("h-9 w-9 rounded-full bg-secondary/50 animate-pulse", className)} />;
   }

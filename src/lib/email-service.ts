@@ -226,22 +226,22 @@ export async function sendDocumentEmail(options: SendEmailOptions): Promise<Send
             attachments: attachments.length > 0 ? attachments : undefined,
         });
 
-        if ((data as any).error) {
+        if (data.error) {
             return {
                 success: false,
-                error: (data as any).error.message || 'Failed to send email via Resend',
+                error: data.error.message || 'Failed to send email via Resend',
             };
         }
 
         return {
             success: true,
-            messageId: (data as any).data?.id,
+            messageId: data.data?.id,
         };
-    } catch (err: any) {
+    } catch (err: unknown) {
         console.error('Error sending document email via Resend:', err);
         return {
             success: false,
-            error: err?.message || 'Unexpected error while sending email',
+            error: err instanceof Error ? err.message : 'Unexpected error while sending email',
         };
     }
 }

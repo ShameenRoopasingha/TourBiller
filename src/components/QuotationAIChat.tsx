@@ -1,23 +1,48 @@
-// @ts-nocheck
 'use client';
 
 import React, { useRef, useEffect, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
-import { Bot, Send, Loader2, Sparkles, Check, ChevronRight } from 'lucide-react';
+import { Send, Loader2, Sparkles, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 
+interface QuotationDraft {
+  customerName?: string;
+  vehicleType?: string;
+  days?: number;
+  numberOfPersons?: number;
+  pickupLocation?: string;
+  dropLocation?: string;
+  hireRatePerDay?: number;
+  driverCostPerDay?: number;
+  notes?: string;
+  destination?: string;
+}
+
+interface QuotationChatPart {
+  type: string;
+  state?: string;
+  args?: QuotationDraft;
+  output?: { draft?: QuotationDraft };
+}
+
+interface QuotationChatMessage {
+  id: string;
+  role: string;
+  content?: string;
+  parts?: QuotationChatPart[];
+}
+
 interface QuotationAIChatProps {
-  onApplyDraft: (draft: any) => void;
+  onApplyDraft: (draft: QuotationDraft) => void;
   onClose: () => void;
 }
 
 export function QuotationAIChat({ onApplyDraft, onClose }: QuotationAIChatProps) {
   const [input, setInput] = useState('');
-  
-  // @ts-ignore - Some versions of AI SDK have different types
-  const { messages, sendMessage, status, error } = useChat({
+
+  const chatHook = useChat({
     api: '/api/chat',
     maxSteps: 5,
     initialMessages: [
@@ -27,7 +52,13 @@ export function QuotationAIChat({ onApplyDraft, onClose }: QuotationAIChatProps)
         content: 'Hi! Tell me the details of the quotation you want to generate. For example: "I need a 3-day trip to Kandy for 5 people in a KDH van for Mr. John."'
       }
     ]
-  });
+  } as unknown as Parameters<typeof useChat>[0]) as unknown as {
+    messages: QuotationChatMessage[];
+    sendMessage: (msg: { role: string; content: string }) => void;
+    status: string;
+    error?: Error;
+  };
+  const { messages, sendMessage, status, error } = chatHook;
 
   const isLoading = status === 'in_progress';
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -69,7 +100,7 @@ export function QuotationAIChat({ onApplyDraft, onClose }: QuotationAIChatProps)
                   </div>
                 )}
                 
-                {message.parts && message.parts.map((part: any, index: number) => {
+                {message.parts && message.parts.map((part, index: number) => {
                   if (part.type === 'tool-generateDraftQuotation' || part.type.includes('tool-invocation')) {
                     const isDone = part.state === 'output-available' || part.state === 'result';
                     
@@ -127,7 +158,7 @@ export function QuotationAIChat({ onApplyDraft, onClose }: QuotationAIChatProps)
               </div>
             </div>
           ))}
-          {isLoading && !messages.find((m: any) => m.parts?.some((p: any) => p.type.startsWith('tool-') && (p.state === 'input-streaming' || p.state === 'input-available' || p.state === 'call'))) && (
+          {isLoading && !messages.find((m) => m.parts?.some((p) => p.type.startsWith('tool-') && (p.state === 'input-streaming' || p.state === 'input-available' || p.state === 'call'))) && (
             <div className="flex justify-start">
               <div className="bg-muted/50 rounded-2xl px-4 py-3 flex items-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />

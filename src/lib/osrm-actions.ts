@@ -382,8 +382,15 @@ export async function searchPlacesOSM(
     // ignore
   }
 
+interface NominatimSearchItem {
+  place_id?: string | number;
+  display_name?: string;
+  lat: string;
+  lon: string;
+}
+
   try {
-    let data: any[] = [];
+    let data: NominatimSearchItem[] = [];
 
     // 1. If country code is configured (and not global), prioritize searches within the tenant's country
     if (activeCountryCode && activeCountryCode !== 'global' && activeCountryCode !== 'all' && activeCountryCode !== 'eu') {
@@ -433,12 +440,13 @@ export async function searchPlacesOSM(
       }
     }
 
-    const osmResults: PlaceSuggestion[] = data.map((item: any) => {
-      const parts = (item.display_name || '').split(',');
+    const osmResults: PlaceSuggestion[] = data.map((item) => {
+      const displayName = item.display_name || '';
+      const parts = displayName.split(',');
       const shortName = parts.slice(0, 2).join(',').trim();
       return {
-        displayName: item.display_name,
-        shortName: shortName || item.display_name,
+        displayName,
+        shortName: shortName || displayName,
         lat: parseFloat(item.lat),
         lon: parseFloat(item.lon),
       };
@@ -659,7 +667,7 @@ export async function calculateRouteOSRM(
     if (data.waypoints && data.waypoints.length === allPoints.length) {
       if (shouldOptimize) {
         const sortedPoints: RoutePoint[] = new Array(allPoints.length);
-        data.waypoints.forEach((wp: any, i: number) => {
+        (data.waypoints as Array<{ location?: number[]; waypoint_index: number }>).forEach((wp, i: number) => {
           const originalPoint = allPoints[i];
           const roadLat = Array.isArray(wp.location) && wp.location.length >= 2 ? wp.location[1] : originalPoint.lat;
           const roadLon = Array.isArray(wp.location) && wp.location.length >= 2 ? wp.location[0] : originalPoint.lon;
@@ -694,7 +702,7 @@ export async function calculateRouteOSRM(
     );
 
     // Build leg breakdown
-    const legs: RouteLeg[] = (routeObj.legs || []).map((leg: any, idx: number) => ({
+    const legs: RouteLeg[] = ((routeObj.legs || []) as Array<{ distance: number; duration: number }>).map((leg, idx: number) => ({
       distanceKm: Math.round((leg.distance / 1000) * 10) / 10,
       durationText: formatDuration(leg.duration),
       fromName: allPoints[idx]?.name || `Stop ${idx + 1}`,
@@ -725,7 +733,7 @@ export async function calculateRouteOSRM(
       googleMapsUrl: generateGoogleMapsUrl(allPoints),
       wazeUrl: generateWazeUrl(allPoints[allPoints.length - 1]),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('OSRM route calculation error:', err);
     return {
       success: false,
@@ -739,7 +747,7 @@ export async function calculateRouteOSRM(
  */
 function fallbackHaversineRoute(
   points: RoutePoint[],
-  options?: any
+  options?: { fuelKmPerLiter?: number; fuelPricePerLiter?: number }
 ): RouteResult {
   let totalKm = 0;
   for (let i = 0; i < points.length - 1; i++) {

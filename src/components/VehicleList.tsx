@@ -68,8 +68,10 @@ export function VehicleList({ initialVehicles }: VehicleListProps) {
         if (expenseVehicleNo && !expenseSheetOpen && vehicles.length > 0) {
             const targetVehicle = vehicles.find(v => v.vehicleNo === expenseVehicleNo);
             if (targetVehicle) {
-                setSelectedVehicle(targetVehicle);
-                setExpenseSheetOpen(true);
+                queueMicrotask(() => {
+                    setSelectedVehicle(targetVehicle);
+                    setExpenseSheetOpen(true);
+                });
                 
                 // Remove from URL so it doesn't reopen on refresh
                 const newParams = new URLSearchParams(searchParams.toString());

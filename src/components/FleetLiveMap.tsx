@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import type * as LeafletNS from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { calculateRouteOSRM, type RoutePoint } from '@/lib/osrm-actions';
 
@@ -44,7 +45,7 @@ export interface ActiveTourVehicle {
         note?: string;
         timestamp?: Date | string;
     } | null;
-    routePolyline?: any;
+    routePolyline?: unknown;
     intermediateStops?: string[];
 }
 
@@ -66,7 +67,7 @@ interface CachedRoute {
 }
 
 // Precise SVG Teardrop Pin Factory (matches Quotation & Google Maps)
-function createTeardropPin(label: string, markerColor: string, isDual: boolean, L: any) {
+function createTeardropPin(label: string, markerColor: string, isDual: boolean, L: typeof LeafletNS) {
     const pinWidth = isDual ? 36 : 28;
     const pinHeight = isDual ? 38 : 36;
     const anchorX = pinWidth / 2;
@@ -98,28 +99,29 @@ function createTeardropPin(label: string, markerColor: string, isDual: boolean, 
     });
 }
 
-function parseRoutePolyline(raw: any): [number, number][] {
+function parseRoutePolyline(raw: unknown): [number, number][] {
     if (!raw) return [];
-    let coords: any[] = [];
-    if (raw.coordinates && Array.isArray(raw.coordinates)) {
-        coords = raw.coordinates.map((c: any) => [c[1], c[0]]);
+    let coords: Array<[number, number] | null> = [];
+    if (typeof raw === 'object' && raw !== null && 'coordinates' in raw && Array.isArray((raw as { coordinates?: unknown }).coordinates)) {
+        const rawCoords = (raw as { coordinates: Array<[number, number]> }).coordinates;
+        coords = rawCoords.map((c) => [c[1], c[0]]);
     } else if (Array.isArray(raw)) {
         coords = raw
-            .map((item: any) => {
-                if (Array.isArray(item)) {
+            .map((item: unknown): [number, number] | null => {
+                if (Array.isArray(item) && item.length >= 2 && typeof item[0] === 'number' && typeof item[1] === 'number') {
                     if (item[0] > 70 && item[1] < 15) {
                         return [item[1], item[0]];
                     }
                     return [item[0], item[1]];
                 }
                 if (item && typeof item === 'object' && 'lat' in item && 'lon' in item) {
-                    return [item.lat, item.lon];
+                    const obj = item as { lat: number; lon: number };
+                    return [obj.lat, obj.lon];
                 }
                 return null;
-            })
-            .filter(Boolean);
+            });
     }
-    return coords as [number, number][];
+    return coords.filter((c): c is [number, number] => c !== null);
 }
 
 export function FleetLiveMap({
@@ -130,13 +132,13 @@ export function FleetLiveMap({
     fitAllTrigger,
 }: FleetLiveMapProps) {
     const mapContainerRef = useRef<HTMLDivElement>(null);
-    const mapInstanceRef = useRef<any>(null);
-    const markersRef = useRef<Map<string, any>>(new Map());
-    const routeLayersRef = useRef<any[]>([]);
-    const waypointMarkersRef = useRef<any[]>([]);
+    const mapInstanceRef = useRef<LeafletNS.Map | null>(null);
+    const markersRef = useRef<Map<string, LeafletNS.Marker>>(new Map());
+    const routeLayersRef = useRef<LeafletNS.Layer[]>([]);
+    const waypointMarkersRef = useRef<LeafletNS.Marker[]>([]);
     const routeCacheRef = useRef<Map<string, CachedRoute>>(new Map());
     const initialFitDoneRef = useRef<boolean>(false);
-    const leafletLibRef = useRef<any>(null);
+    const leafletLibRef = useRef<typeof LeafletNS | null>(null);
     const lastFittedVehicleIdRef = useRef<string | null>(null);
 
     const [routeVersion, setRouteVersion] = useState<number>(0);
@@ -148,118 +150,8 @@ export function FleetLiveMap({
         durationText?: string;
     } | null>(null);
 
-    // Initialize Map
-    useEffect(() => {
-        let isMounted = true;
-
-        async function initMap() {
-            if (!mapContainerRef.current) return;
-            const L = (await import('leaflet')).default;
-            leafletLibRef.current = L;
-
-            if (mapInstanceRef.current) {
-                mapInstanceRef.current.remove();
-                mapInstanceRef.current = null;
-            }
-
-            if (!isMounted || !mapContainerRef.current) return;
-
-            // Default center of Sri Lanka
-            const defaultCenter: [number, number] = [7.8731, 80.7718];
-            const map = L.map(mapContainerRef.current, {
-                center: defaultCenter,
-                zoom: 8,
-                zoomControl: true,
-            });
-
-            mapInstanceRef.current = map;
-
-            // OpenStreetMap Tiles
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                attribution: '&copy; OpenStreetMap contributors',
-                maxZoom: 19,
-            }).addTo(map);
-
-            updateMarkers(L, map);
-            const activeVeh = vehicles.find((v) => v.id === selectedVehicleId) || (vehicles.length === 1 ? vehicles[0] : null);
-            updateTourRoute(L, map, activeVeh);
-        }
-
-        initMap();
-
-        return () => {
-            isMounted = false;
-            if (mapInstanceRef.current) {
-                mapInstanceRef.current.remove();
-                mapInstanceRef.current = null;
-            }
-        };
-    }, []);
-
-    // Responsive ResizeObserver to keep map tiles crisp on mobile tab switches or window resize
-    useEffect(() => {
-        if (!mapContainerRef.current) return;
-
-        const handleResize = () => {
-            if (mapInstanceRef.current) {
-                mapInstanceRef.current.invalidateSize();
-            }
-        };
-
-        let resizeObserver: ResizeObserver | null = null;
-        if (typeof ResizeObserver !== 'undefined') {
-            resizeObserver = new ResizeObserver(() => {
-                handleResize();
-            });
-            resizeObserver.observe(mapContainerRef.current);
-        }
-
-        window.addEventListener('resize', handleResize);
-
-        return () => {
-            if (resizeObserver) resizeObserver.disconnect();
-            window.removeEventListener('resize', handleResize);
-        };
-    }, []);
-
-    // Fit all bounds when trigger changes
-    useEffect(() => {
-        if (fitAllTrigger && fitAllTrigger > 0 && mapInstanceRef.current && leafletLibRef.current) {
-            fitAll();
-        }
-    }, [fitAllTrigger]);
-
-    const fitAll = () => {
-        if (!mapInstanceRef.current || !leafletLibRef.current) return;
-        const L = leafletLibRef.current;
-        const bounds = L.latLngBounds([]);
-        let hasPoints = false;
-        vehicles.forEach((v) => {
-            if (v.lat !== null && v.lon !== null) {
-                bounds.extend([v.lat, v.lon]);
-                hasPoints = true;
-            }
-        });
-        if (hasPoints) {
-            mapInstanceRef.current.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
-        }
-    };
-
-    // Update Markers & Active Tour Route when vehicles or selection changes
-    useEffect(() => {
-        async function refresh() {
-            if (!mapInstanceRef.current) return;
-            const L = leafletLibRef.current || (await import('leaflet')).default;
-            leafletLibRef.current = L;
-            updateMarkers(L, mapInstanceRef.current);
-            const activeVeh = vehicles.find((v) => v.id === selectedVehicleId) || (vehicles.length === 1 ? vehicles[0] : null);
-            updateTourRoute(L, mapInstanceRef.current, activeVeh);
-        }
-        refresh();
-    }, [vehicles, selectedVehicleId, routeVersion]);
-
     // Renders the Quotation-Style Dual Color Route (Royal Blue Outbound + Vibrant Amber Orange Return)
-    function updateTourRoute(L: any, map: any, vehicle: ActiveTourVehicle | null) {
+    function updateTourRoute(L: typeof LeafletNS, map: LeafletNS.Map, vehicle: ActiveTourVehicle | null) {
         if (!vehicle || (!vehicle.pickupLocation && !vehicle.destination && !vehicle.dropLocation)) {
             routeLayersRef.current.forEach((l) => l.remove());
             routeLayersRef.current = [];
@@ -455,7 +347,7 @@ export function FleetLiveMap({
         }
     }
 
-    function updateMarkers(L: any, map: any) {
+    function updateMarkers(L: typeof LeafletNS, map: LeafletNS.Map) {
         // Clear old markers
         markersRef.current.forEach((marker) => marker.remove());
         markersRef.current.clear();
@@ -667,6 +559,119 @@ export function FleetLiveMap({
             initialFitDoneRef.current = true;
         }
     }
+
+    const fitAll = () => {
+        if (!mapInstanceRef.current || !leafletLibRef.current) return;
+        const L = leafletLibRef.current;
+        const bounds = L.latLngBounds([]);
+        let hasPoints = false;
+        vehicles.forEach((v) => {
+            if (v.lat !== null && v.lon !== null) {
+                bounds.extend([v.lat, v.lon]);
+                hasPoints = true;
+            }
+        });
+        if (hasPoints) {
+            mapInstanceRef.current.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+        }
+    };
+
+    // Initialize Map
+    useEffect(() => {
+        let isMounted = true;
+
+        async function initMap() {
+            if (!mapContainerRef.current) return;
+            const L = (await import('leaflet')).default;
+            leafletLibRef.current = L;
+
+            if (mapInstanceRef.current) {
+                mapInstanceRef.current.remove();
+                mapInstanceRef.current = null;
+            }
+
+            if (!isMounted || !mapContainerRef.current) return;
+
+            // Default center of Sri Lanka
+            const defaultCenter: [number, number] = [7.8731, 80.7718];
+            const map = L.map(mapContainerRef.current, {
+                center: defaultCenter,
+                zoom: 8,
+                zoomControl: true,
+            });
+
+            mapInstanceRef.current = map;
+
+            // OpenStreetMap Tiles
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors',
+                maxZoom: 19,
+            }).addTo(map);
+
+            updateMarkers(L, map);
+            const activeVeh = vehicles.find((v) => v.id === selectedVehicleId) || (vehicles.length === 1 ? vehicles[0] : null);
+            updateTourRoute(L, map, activeVeh);
+        }
+
+        initMap();
+
+        return () => {
+            isMounted = false;
+            if (mapInstanceRef.current) {
+                mapInstanceRef.current.remove();
+                mapInstanceRef.current = null;
+            }
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Responsive ResizeObserver to keep map tiles crisp on mobile tab switches or window resize
+    useEffect(() => {
+        if (!mapContainerRef.current) return;
+
+        const handleResize = () => {
+            if (mapInstanceRef.current) {
+                mapInstanceRef.current.invalidateSize();
+            }
+        };
+
+        let resizeObserver: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            resizeObserver = new ResizeObserver(() => {
+                handleResize();
+            });
+            resizeObserver.observe(mapContainerRef.current);
+        }
+
+        window.addEventListener('resize', handleResize);
+
+        return () => {
+            if (resizeObserver) resizeObserver.disconnect();
+            window.removeEventListener('resize', handleResize);
+        };
+    }, []);
+
+    // Fit all bounds when trigger changes
+    useEffect(() => {
+        if (fitAllTrigger && fitAllTrigger > 0 && mapInstanceRef.current && leafletLibRef.current) {
+            fitAll();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fitAllTrigger]);
+
+    // Update Markers & Active Tour Route when vehicles or selection changes
+    useEffect(() => {
+        async function refresh() {
+            if (!mapInstanceRef.current) return;
+            const L = leafletLibRef.current || (await import('leaflet')).default;
+            leafletLibRef.current = L;
+            updateMarkers(L, mapInstanceRef.current);
+            const activeVeh = vehicles.find((v) => v.id === selectedVehicleId) || (vehicles.length === 1 ? vehicles[0] : null);
+            updateTourRoute(L, mapInstanceRef.current, activeVeh);
+        }
+        refresh();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [vehicles, selectedVehicleId, routeVersion]);
 
     return (
         <div style={{ position: 'relative', width: '100%', height }}>

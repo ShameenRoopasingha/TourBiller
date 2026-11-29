@@ -115,7 +115,9 @@ export default function UsersPage() {
     };
 
     useEffect(() => {
-        initFetch();
+        queueMicrotask(() => {
+            void initFetch();
+        });
     }, []);
 
     const handleCreate = async (e: React.FormEvent) => {
@@ -200,8 +202,8 @@ export default function UsersPage() {
             } else {
                 notify.error(res.error || 'Verification failed. Please check the code.');
             }
-        } catch (err: any) {
-            notify.error(err?.message || 'Failed to verify email');
+        } catch (err: unknown) {
+            notify.error(err instanceof Error ? err.message : 'Failed to verify email');
         } finally {
             setIsVerifying(false);
         }
@@ -219,8 +221,8 @@ export default function UsersPage() {
             } else {
                 notify.error(res.error || 'Failed to generate reset link');
             }
-        } catch (err: any) {
-            notify.error(err?.message || 'Failed to generate reset link');
+        } catch (err: unknown) {
+            notify.error(err instanceof Error ? err.message : 'Failed to generate reset link');
         } finally {
             setIsGeneratingReset(false);
         }
@@ -241,8 +243,8 @@ export default function UsersPage() {
             } else {
                 notify.error(res.error || 'Failed to resend verification email');
             }
-        } catch (err: any) {
-            notify.error(err?.message || 'Failed to resend verification email');
+        } catch (err: unknown) {
+            notify.error(err instanceof Error ? err.message : 'Failed to resend verification email');
         } finally {
             setIsResending(false);
         }

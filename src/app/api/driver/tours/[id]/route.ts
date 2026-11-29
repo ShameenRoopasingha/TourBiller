@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { DriverTourActionSchema } from '@/lib/validations';
 import { authenticateBearerOrSession } from '@/lib/security';
@@ -102,7 +103,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
 
         // Try to find quotation itinerary for detailed day-by-day stops
-        let itineraryDays: any[] = [];
+        let itineraryDays: Array<{ day: number; title: string; description: string | null; distanceKm: number | null }> = [];
         const quotation = await prisma.quotation.findFirst({
             where: {
                 companyId: booking.companyId,
@@ -220,7 +221,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
             );
         }
         
-        let body: any;
+        let body: unknown;
         try {
             body = await req.json();
         } catch {
@@ -285,7 +286,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
                     where: { id: bookingId },
                     data: {
                         status: 'COMPLETED',
-                        ...(routePolyline.length > 0 ? { routePolyline: routePolyline as any } : {})
+                        ...(routePolyline.length > 0 ? { routePolyline: routePolyline as Prisma.InputJsonValue } : {})
                     }
                 }),
                 prisma.user.update({
@@ -435,8 +436,8 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
             const extraKmText = extraKm && extraKm > 0 ? `~${extraKm} km extra` : 'Standard route';
             const agreedText = agreedByCustomer ? 'Guests agreed to extra charges' : 'Standard tour terms';
 
-            const updateData: { pickupLocation?: string; destination?: string; dropLocation?: string; notes?: string; routePolyline?: any } = {};
-            if (routePolyline) { updateData.routePolyline = routePolyline; }
+            const updateData: { pickupLocation?: string; destination?: string; dropLocation?: string; notes?: string; routePolyline?: Prisma.InputJsonValue } = {};
+            if (routePolyline) { updateData.routePolyline = routePolyline as Prisma.InputJsonValue; }
 
             if (formattedPickup) {
                 updateData.pickupLocation = formattedPickup;
@@ -450,7 +451,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
             }
 
             const stopsStr = Array.isArray(stops) && stops.length > 0
-                ? stops.map((s: any) => typeof s === 'string' ? s : (s.name || s.displayName || '')).filter(Boolean).join(' ➔ ')
+                ? stops.map((s) => typeof s === 'string' ? s : (s.name || s.displayName || '')).filter(Boolean).join(' ➔ ')
                 : (changeType === 'DETOUR' ? formattedLocation : '');
 
             let activityNote = '';

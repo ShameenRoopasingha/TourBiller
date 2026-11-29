@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
     try {
-        let body: any;
+        let body: unknown;
         try {
             body = await req.json();
         } catch {

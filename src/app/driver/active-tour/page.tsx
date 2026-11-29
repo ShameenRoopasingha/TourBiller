@@ -35,7 +35,7 @@ export default async function DriverActiveTourPage() {
     let assignedVehicle = null;
     if (activeBooking?.vehicleNo) {
         assignedVehicle = await prisma.vehicle.findUnique({
-            where: { companyId_vehicleNo: { companyId: ((await auth())?.user as any)?.companyId || '', vehicleNo: activeBooking.vehicleNo } },
+            where: { companyId_vehicleNo: { companyId: ((await auth())?.user as { companyId?: string } | undefined)?.companyId || '', vehicleNo: activeBooking.vehicleNo } },
             select: { model: true, category: true, seats: true, acType: true, currentMileage: true }
         });
     }

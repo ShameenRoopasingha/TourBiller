@@ -387,7 +387,7 @@ export function ReportsDashboard({ bills, expenses, businessProfile }: ReportsDa
       {/* Controls Bar */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4 print:hidden">
         <div className="flex flex-col gap-1 w-full sm:w-auto">
-          <Tabs defaultValue="monthly" value={timeframe} onValueChange={(v: any) => setTimeframe(v)} className="w-full sm:w-auto">
+          <Tabs defaultValue="monthly" value={timeframe} onValueChange={(v) => setTimeframe(v as 'daily' | 'weekly' | 'monthly' | 'yearly')} className="w-full sm:w-auto">
             <TabsList className="grid w-full grid-cols-4 sm:w-[400px]">
               <TabsTrigger value="daily">Daily</TabsTrigger>
               <TabsTrigger value="weekly">Weekly</TabsTrigger>

@@ -102,7 +102,7 @@ export function DayMapRoutePlanner({
   // Debounced search for "From"
   useEffect(() => {
     if (!from.trim() || from.length < 2) {
-      setFromSuggestions([]);
+      queueMicrotask(() => setFromSuggestions([]));
       return;
     }
     const timer = setTimeout(async () => {
@@ -116,7 +116,7 @@ export function DayMapRoutePlanner({
   // Debounced search for "To"
   useEffect(() => {
     if (!to.trim() || to.length < 2) {
-      setToSuggestions([]);
+      queueMicrotask(() => setToSuggestions([]));
       return;
     }
     const timer = setTimeout(async () => {

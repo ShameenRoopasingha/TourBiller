@@ -178,10 +178,11 @@ export async function POST(req: Request) {
                 messageId: result.messageId,
             });
         }
-    } catch (err: any) {
+    } catch (err: unknown) {
         console.error('API /api/email/send error:', err);
+        const message = err instanceof Error ? err.message : 'Internal server error while sending email.';
         return NextResponse.json(
-            { success: false, error: err?.message || 'Internal server error while sending email.' },
+            { success: false, error: message },
             { status: 500 }
         );
     }

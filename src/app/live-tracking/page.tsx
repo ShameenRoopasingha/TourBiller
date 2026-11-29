@@ -71,15 +71,18 @@ export default function LiveTrackingPage() {
     const [showSoundPopover, setShowSoundPopover] = useState<boolean>(false);
 
     const [notifPermission, setNotifPermission] = useState<string>('default');
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
     const prevBreakdownsRef = useRef<Set<string>>(new Set());
     const prevHandoversRef = useRef<Set<string>>(new Set());
     const isInitialLoadRef = useRef<boolean>(true);
 
     useEffect(() => {
-        setSoundEnabled(isDispatchAudioEnabled());
         registerDispatchServiceWorker();
-        setNotifPermission(getSystemNotificationPermission());
+        queueMicrotask(() => {
+            setSoundEnabled(isDispatchAudioEnabled());
+            setNotifPermission(getSystemNotificationPermission());
+        });
     }, []);
 
     const fetchLiveLocations = useCallback(async (manual = false) => {
@@ -94,8 +97,10 @@ export default function LiveTrackingPage() {
                 setError(null);
             } else if (data.success && data.data) {
                 const tours: ActiveTourVehicle[] = data.data.activeTours || [];
+                const now = new Date();
                 setVehicles(tours);
-                setLastUpdated(new Date());
+                setLastUpdated(now);
+                setNowMs(now.getTime());
                 setError(null);
 
                 // Detect newly reported breakdowns or handovers to play distinct alert sounds & trigger OS notifications
@@ -148,9 +153,11 @@ export default function LiveTrackingPage() {
     // Polling every 10 seconds
     useEffect(() => {
         if (upgradeRequired) return;
-        fetchLiveLocations();
+        queueMicrotask(() => {
+            void fetchLiveLocations();
+        });
         const interval = setInterval(() => {
-            fetchLiveLocations();
+            void fetchLiveLocations();
         }, 10000);
 
         return () => clearInterval(interval);
@@ -687,7 +694,7 @@ export default function LiveTrackingPage() {
                                             <span className="flex items-center gap-1">
                                                 <Clock className="w-3 h-3 text-slate-500" />
                                                 {tour.lastLocationAt
-                                                    ? `${Math.round((Date.now() - new Date(tour.lastLocationAt).getTime()) / 1000)}s ago`
+                                                    ? `${Math.max(0, Math.round((nowMs - new Date(tour.lastLocationAt).getTime()) / 1000))}s ago`
                                                     : 'Never synced'}
                                             </span>
                                             <span className="text-emerald-400 font-semibold flex items-center gap-0.5 text-xs">
@@ -911,7 +918,7 @@ export default function LiveTrackingPage() {
                                         <div className="text-slate-400 text-[10px] font-semibold tracking-wider">LAST GPS PING</div>
                                         <div className="text-xs font-semibold text-slate-200 mt-1">
                                             {selectedVehicle.lastLocationAt 
-                                                ? `${Math.round((Date.now() - new Date(selectedVehicle.lastLocationAt).getTime()) / 1000)}s ago`
+                                                ? `${Math.max(0, Math.round((nowMs - new Date(selectedVehicle.lastLocationAt).getTime()) / 1000))}s ago`
                                                 : 'None'}
                                         </div>
                                     </div>

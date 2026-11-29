@@ -228,7 +228,7 @@ export function QuotationCreator({ schedules, customers, vehicles, drivers = [],
             advanceAmount: '' as unknown as number,
             excludedItems: 'Highway / expressway charges\nParking fees',
             notes: '',
-            validUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0] as unknown as Date,
+            validUntil: undefined as unknown as Date,
             status: 'DRAFT',
             driverId: '',
         },
@@ -378,8 +378,10 @@ export function QuotationCreator({ schedules, customers, vehicles, drivers = [],
         if (justCreatedScheduleId) {
             const schedule = schedules.find(s => s.id === justCreatedScheduleId);
             if (schedule) {
-                handleScheduleChange(schedule.id);
-                setJustCreatedScheduleId(null);
+                queueMicrotask(() => {
+                    handleScheduleChange(schedule.id);
+                    setJustCreatedScheduleId(null);
+                });
             }
         }
     }, [schedules, justCreatedScheduleId, handleScheduleChange]);

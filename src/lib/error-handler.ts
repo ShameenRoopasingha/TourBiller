@@ -97,7 +97,7 @@ export function formatErrorMessage(error: unknown, fallbackMessage: string = 'An
       try {
         const parsed = JSON.parse(msg);
         if (Array.isArray(parsed) && parsed[0]?.message) {
-          return parsed.map((p: any) => p.message).slice(0, 3).join('. ');
+          return (parsed as Array<{ message?: string }>).map((p) => p.message).slice(0, 3).join('. ');
         }
       } catch {
         // Fallback below

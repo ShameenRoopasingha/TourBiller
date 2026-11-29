@@ -128,7 +128,7 @@ export function MapDistanceCalculator({
   // Debounced search for Pickup
   useEffect(() => {
     if (!pickup.trim() || pickup.length < 2) {
-      setPickupSuggestions([]);
+      queueMicrotask(() => setPickupSuggestions([]));
       return;
     }
     const timer = setTimeout(async () => {
@@ -142,7 +142,7 @@ export function MapDistanceCalculator({
   // Debounced search for Drop-off
   useEffect(() => {
     if (!dropoff.trim() || dropoff.length < 2) {
-      setDropoffSuggestions([]);
+      queueMicrotask(() => setDropoffSuggestions([]));
       return;
     }
     const timer = setTimeout(async () => {

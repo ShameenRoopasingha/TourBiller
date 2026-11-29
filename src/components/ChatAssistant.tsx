@@ -1,11 +1,36 @@
-// @ts-nocheck
 'use client';
 
 import { useChat } from '@ai-sdk/react';
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { MessageSquare, X, Send, Loader2, Mic, MicOff } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+
+interface ChatToolOutput {
+  SYSTEM_INSTRUCTION?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
+interface ChatMessagePart {
+  type: string;
+  state?: string;
+  output?: ChatToolOutput;
+}
+
+interface ChatToolInvocation {
+  toolCallId: string;
+  toolName: string;
+  state: string;
+}
+
+interface ChatMessageItem {
+  id: string;
+  role: string;
+  content?: string;
+  parts?: ChatMessagePart[];
+  toolInvocations?: ChatToolInvocation[];
+}
 
 export default function ChatAssistant() {
   const [isOpen, setIsOpen] = useState(false);
@@ -13,11 +38,17 @@ export default function ChatAssistant() {
   const [allowMutations, setAllowMutations] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
-  
-  const { messages, sendMessage, status, error } = useChat({
+
+  const chatHook = useChat({
     api: '/api/chat',
     maxSteps: 5,
-  });
+  } as unknown as Parameters<typeof useChat>[0]) as unknown as {
+    messages: ChatMessageItem[];
+    sendMessage: (msg: { role: string; content: string }, opts?: { body?: Record<string, unknown> }) => void;
+    status: string;
+    error?: Error;
+  };
+  const { messages, sendMessage, status, error } = chatHook;
   const isLoading = status === 'in_progress';
   
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -71,9 +102,10 @@ export default function ChatAssistant() {
 
         mediaRecorder.start();
         setIsListening(true);
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error("Microphone error", err);
-        alert(`Microphone Error: ${err?.name || 'Unknown'} - ${err?.message || 'Check connection/permissions'}.`);
+        const e = err instanceof Error ? err : null;
+        alert(`Microphone Error: ${e?.name || 'Unknown'} - ${e?.message || 'Check connection/permissions'}.`);
       }
     }
   };
@@ -154,12 +186,12 @@ export default function ChatAssistant() {
         <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50">
           {messages.length === 0 && (
             <div className="text-center text-gray-500 mt-10 text-sm">
-              <p className="mb-2">👋 Hello! I'm your AI assistant.</p>
+              <p className="mb-2">👋 Hello! I&apos;m your AI assistant.</p>
               <p>Try asking:</p>
               <ul className="mt-2 space-y-1">
-                <li>"How many active vehicles do we have?"</li>
-                <li>"What are our booking stats?"</li>
-                <li>"Search for a customer named John"</li>
+                <li>&quot;How many active vehicles do we have?&quot;</li>
+                <li>&quot;What are our booking stats?&quot;</li>
+                <li>&quot;Search for a customer named John&quot;</li>
               </ul>
             </div>
           )}
@@ -202,13 +234,13 @@ export default function ChatAssistant() {
                                </div>
                                {isDone && part.output && (
                                  <div className="bg-white p-3 rounded-lg border border-gray-200 shadow-sm mt-1">
-                                   {(part.output as any).SYSTEM_INSTRUCTION ? (
+                                   {part.output.SYSTEM_INSTRUCTION ? (
                                       <p className="text-gray-800 font-sans leading-relaxed">
-                                        {(part.output as any).SYSTEM_INSTRUCTION}
+                                        {part.output.SYSTEM_INSTRUCTION}
                                       </p>
-                                   ) : (part.output as any).message ? (
+                                   ) : part.output.message ? (
                                       <p className="text-green-700 font-sans leading-relaxed flex items-center gap-2">
-                                        <span>✅</span> {(part.output as any).message}
+                                        <span>✅</span> {part.output.message}
                                       </p>
                                    ) : (
                                       <div className="overflow-auto whitespace-pre-wrap text-xs text-gray-500 font-mono">

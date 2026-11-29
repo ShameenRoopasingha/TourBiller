@@ -23,14 +23,86 @@ export function DriverLiveNavigationCard({
     const isOngoing = status === 'ONGOING';
     const [speed, setSpeed] = useState<number>(0);
     const [lastPingTime, setLastPingTime] = useState<Date | null>(null);
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
     const [offlineCount, setOfflineCount] = useState<number>(0);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
     const watchIdRef = useRef<number | null>(null);
     const latestCoordsRef = useRef<GeolocationCoordinates | null>(null);
-    const timerRef = useRef<any>(null);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const primaryDest = dropLocation || destination || pickupLocation || '';
+
+    // Transmit location or cache in localStorage if offline
+    async function transmitLocation() {
+        const coords = latestCoordsRef.current;
+        if (!coords) return;
+
+        const ping = {
+            lat: coords.latitude,
+            lon: coords.longitude,
+            heading: coords.heading && coords.heading >= 0 ? coords.heading : null,
+            speed: coords.speed && coords.speed > 0 ? coords.speed * 3.6 : 0,
+            accuracy: coords.accuracy || null,
+            timestamp: new Date().toISOString(),
+        };
+
+        try {
+            // Check for cached offline points first
+            const cachedStr = localStorage.getItem('vigil_offline_gps');
+            const cachedList = cachedStr ? JSON.parse(cachedStr) : [];
+
+            if (Array.isArray(cachedList) && cachedList.length > 0) {
+                // Batch flush
+                const res = await fetch('/api/driver/location', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        bookingId,
+                        batch: [...cachedList, ping],
+                    }),
+                });
+                if (res.ok) {
+                    localStorage.removeItem('vigil_offline_gps');
+                    const now = new Date();
+                    setOfflineCount(0);
+                    setLastPingTime(now);
+                    setNowMs(now.getTime());
+                    return;
+                }
+            }
+
+            // Normal single ping
+            const res = await fetch('/api/driver/location', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    bookingId,
+                    ...ping,
+                }),
+            });
+
+            if (res.ok) {
+                const now = new Date();
+                setLastPingTime(now);
+                setNowMs(now.getTime());
+                setErrorMsg(null);
+            } else {
+                throw new Error('Server returned non-200');
+            }
+        } catch {
+            // Network failure: Cache offline
+            try {
+                const cachedStr = localStorage.getItem('vigil_offline_gps');
+                const cachedList = cachedStr ? JSON.parse(cachedStr) : [];
+                cachedList.push(ping);
+                localStorage.setItem('vigil_offline_gps', JSON.stringify(cachedList.slice(-200)));
+                setOfflineCount(cachedList.length);
+            } catch (storageErr) {
+                console.error('Storage error:', storageErr);
+            }
+        }
+    }
 
     // Initialize GPS tracking (Only when ONGOING)
     useEffect(() => {
@@ -81,74 +153,8 @@ export function DriverLiveNavigationCard({
                 timerRef.current = null;
             }
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOngoing, speed, bookingId]);
-
-    // Transmit location or cache in localStorage if offline
-    async function transmitLocation() {
-        const coords = latestCoordsRef.current;
-        if (!coords) return;
-
-        const ping = {
-            lat: coords.latitude,
-            lon: coords.longitude,
-            heading: coords.heading && coords.heading >= 0 ? coords.heading : null,
-            speed: coords.speed && coords.speed > 0 ? coords.speed * 3.6 : 0,
-            accuracy: coords.accuracy || null,
-            timestamp: new Date().toISOString(),
-        };
-
-        try {
-            // Check for cached offline points first
-            const cachedStr = localStorage.getItem('vigil_offline_gps');
-            const cachedList = cachedStr ? JSON.parse(cachedStr) : [];
-
-            if (Array.isArray(cachedList) && cachedList.length > 0) {
-                // Batch flush
-                const res = await fetch('/api/driver/location', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        bookingId,
-                        batch: [...cachedList, ping],
-                    }),
-                });
-                if (res.ok) {
-                    localStorage.removeItem('vigil_offline_gps');
-                    setOfflineCount(0);
-                    setLastPingTime(new Date());
-                    return;
-                }
-            }
-
-            // Normal single ping
-            const res = await fetch('/api/driver/location', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    bookingId,
-                    ...ping,
-                }),
-            });
-
-            if (res.ok) {
-                setLastPingTime(new Date());
-                setErrorMsg(null);
-            } else {
-                throw new Error('Server returned non-200');
-            }
-        } catch {
-            // Network failure: Cache offline
-            try {
-                const cachedStr = localStorage.getItem('vigil_offline_gps');
-                const cachedList = cachedStr ? JSON.parse(cachedStr) : [];
-                cachedList.push(ping);
-                localStorage.setItem('vigil_offline_gps', JSON.stringify(cachedList.slice(-200)));
-                setOfflineCount(cachedList.length);
-            } catch (storageErr) {
-                console.error('Storage error:', storageErr);
-            }
-        }
-    }
 
     const googleMapsUrl = primaryDest
         ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(primaryDest)}&travelmode=driving`
@@ -203,7 +209,7 @@ export function DriverLiveNavigationCard({
                     <div className="flex items-center justify-between text-xs pt-1 border-t border-emerald-900/20 dark:border-emerald-900/40 font-mono">
                         <span className="text-muted-foreground">
                             {lastPingTime
-                                ? `Last ping: ${Math.round((Date.now() - lastPingTime.getTime()) / 1000)}s ago`
+                                ? `Last ping: ${Math.max(0, Math.round((nowMs - lastPingTime.getTime()) / 1000))}s ago`
                                 : 'Acquiring GPS fix...'}
                         </span>
                         {offlineCount > 0 && (

@@ -23,9 +23,9 @@ async function PrintBill({ id }: { id: string }) {
         return notFound();
     }
 
-    const bill = billResult.data;
+    const bill = billResult.data as typeof billResult.data & { customerPhone?: string | null };
     let customerEmail: string | null = null;
-    let customerPhone: string | null = (bill as any).customerPhone || null;
+    let customerPhone: string | null = bill.customerPhone || null;
 
     if (bill.customerName && bill.companyId) {
         try {
@@ -37,8 +37,9 @@ async function PrintBill({ id }: { id: string }) {
             });
             if (customer) {
                 if (customer.email) customerEmail = customer.email;
+                const customerWithPhone = customer as typeof customer & { phone?: string | null };
                 if (!customerPhone && customer.mobile) customerPhone = customer.mobile;
-                if (!customerPhone && (customer as any).phone) customerPhone = (customer as any).phone;
+                if (!customerPhone && customerWithPhone.phone) customerPhone = customerWithPhone.phone;
             }
         } catch {
             // Non-critical customer lookup failure

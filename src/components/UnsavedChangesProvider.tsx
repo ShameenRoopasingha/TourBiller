@@ -53,7 +53,7 @@ export function UnsavedChangesProvider({ children }: { children: React.ReactNode
   const pathname = usePathname();
 
   const guardsRef = useRef<Map<string, UnsavedGuardConfig>>(new Map());
-  const [guardVersion, setGuardVersion] = useState(0);
+  const [activeDirtyGuard, setActiveDirtyGuard] = useState<UnsavedGuardConfig | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -63,24 +63,25 @@ export function UnsavedChangesProvider({ children }: { children: React.ReactNode
   const bypassPopRef = useRef(false);
   const currentHrefRef = useRef('');
 
+  const syncActiveGuard = useCallback(() => {
+    let nextDirty: UnsavedGuardConfig | null = null;
+    for (const config of guardsRef.current.values()) {
+      if (config.isDirty) {
+        nextDirty = config;
+        break;
+      }
+    }
+    setActiveDirtyGuard(nextDirty);
+  }, []);
+
   useEffect(() => {
     if (typeof window !== 'undefined') {
       currentHrefRef.current = window.location.href;
     }
     hasSentinelRef.current = false;
-    setDialogOpen(false);
+    queueMicrotask(() => setDialogOpen(false));
     pendingActionRef.current = null;
   }, [pathname]);
-
-  const activeDirtyGuard = useMemo(() => {
-    void guardVersion;
-    for (const config of guardsRef.current.values()) {
-      if (config.isDirty) {
-        return config;
-      }
-    }
-    return null;
-  }, [guardVersion]);
 
   const isDirty = Boolean(activeDirtyGuard);
 
@@ -98,21 +99,21 @@ export function UnsavedChangesProvider({ children }: { children: React.ReactNode
       return;
     }
     guardsRef.current.set(id, config);
-    setGuardVersion((v) => v + 1);
-  }, []);
+    syncActiveGuard();
+  }, [syncActiveGuard]);
 
   const unregisterGuard = useCallback((id: string) => {
     if (guardsRef.current.has(id)) {
       guardsRef.current.delete(id);
-      setGuardVersion((v) => v + 1);
+      syncActiveGuard();
     }
-  }, []);
+  }, [syncActiveGuard]);
 
   const clearAllGuards = useCallback(() => {
     guardsRef.current.clear();
     hasSentinelRef.current = false;
-    setGuardVersion((v) => v + 1);
-  }, []);
+    syncActiveGuard();
+  }, [syncActiveGuard]);
 
   const confirmNavigation = useCallback(
     (action: () => void) => {

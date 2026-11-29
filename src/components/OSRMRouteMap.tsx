@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import type * as LeafletNS from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { RoutePoint } from '@/lib/osrm-actions';
 import { Navigation } from 'lucide-react';
@@ -21,7 +22,7 @@ export function OSRMRouteMap({
   showOverlayLegend = false,
 }: OSRMRouteMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<any>(null);
+  const mapInstanceRef = useRef<LeafletNS.Map | null>(null);
   const [isCircuitRoute, setIsCircuitRoute] = useState(false);
 
   useEffect(() => {

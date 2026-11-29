@@ -118,9 +118,9 @@ export function BookingDateEditor({
                     setError(result.error || 'Failed to update tour dates');
                     notify.error(result.error || 'Failed to update tour dates');
                 }
-            } catch (err: any) {
+            } catch (err: unknown) {
                 console.error('Error updating booking dates:', err);
-                const msg = err.message || 'An unexpected error occurred';
+                const msg = err instanceof Error ? err.message : 'An unexpected error occurred';
                 setError(msg);
                 notify.error(msg);
             }

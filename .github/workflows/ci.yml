@@ -32,16 +32,8 @@ jobs:
       - name: Generate Prisma Client
         run: npx prisma generate
 
-      - name: Lint (Security & Core Modules)
-        run: >
-          npx eslint --quiet
-          src/lib/csp.ts src/lib/security.ts src/lib/crypto-utils.ts
-          src/lib/mfa.ts src/lib/auth.ts src/lib/auth-guard.ts
-          src/lib/api-rate-limit.ts src/lib/rate-limit.ts
-          src/proxy.ts next.config.ts src/app/layout.tsx
-          src/app/api/profile/mfa/route.ts src/app/api/keepalive/route.ts
-          src/app/api/cron/reminders/route.ts src/app/api/bitgard/subscription-sync/route.ts
-          src/components/MfaSettingsCard.tsx eslint.config.mjs src/lib/__tests__
+      - name: Lint (Full Repository)
+        run: npx eslint --quiet
 
       - name: Type Check
         run: npx tsc --noEmit

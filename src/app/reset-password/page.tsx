@@ -35,8 +35,6 @@ function ResetPasswordContent() {
     // Auto-verify token if present in URL
     useEffect(() => {
         if (!token) {
-            setVerifying(false);
-            setIsValidToken(false);
             return;
         }
 

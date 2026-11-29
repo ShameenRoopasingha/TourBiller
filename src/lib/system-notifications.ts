@@ -99,7 +99,7 @@ export async function fireEmergencySystemNotification({
         const reg = swRegistration || (await registerDispatchServiceWorker());
 
         if (reg && 'showNotification' in reg) {
-            await reg.showNotification(title, {
+            const notificationOptions: NotificationOptions & { vibrate?: number[] } = {
                 body,
                 icon: '/logo-icon.png',
                 badge: '/logo-icon.png',
@@ -107,7 +107,8 @@ export async function fireEmergencySystemNotification({
                 requireInteraction: true, // Remains on screen until clicked or dismissed
                 vibrate: isBreakdown ? [400, 150, 400, 150, 800] : [200, 100, 200, 100, 400],
                 data: { url: targetUrl },
-            } as any);
+            };
+            await reg.showNotification(title, notificationOptions);
             return;
         }
 

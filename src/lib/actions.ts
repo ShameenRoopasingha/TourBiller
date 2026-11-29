@@ -2,7 +2,7 @@
 
 import { prisma } from '@/lib/prisma';
 import { BillSchema, BusinessProfileSchema, type ActionResult } from '@/lib/validations';
-import { type Bill, type BusinessProfile } from '@prisma/client';
+import { Prisma, type Bill, type BusinessProfile } from '@prisma/client';
 import { calculateTotalAmount } from '@/lib/calculations';
 import { revalidateFor } from '@/lib/revalidation';
 import { requireAdmin, requireAuth } from '@/lib/auth-guard';
@@ -113,14 +113,14 @@ export async function createBill(formData: FormData): Promise<ActionResult<strin
     });
 
     // Check if booking has route polyline to snapshot onto Bill
-    let routePolyline: any = null;
+    let routePolyline: Prisma.InputJsonValue | undefined;
     if (bookingId) {
       const linkedBooking = await prisma.booking.findFirst({
         where: { id: bookingId, companyId: authCheck.companyId },
         select: { routePolyline: true },
       });
       if (linkedBooking?.routePolyline) {
-        routePolyline = linkedBooking.routePolyline;
+        routePolyline = linkedBooking.routePolyline as Prisma.InputJsonValue;
       }
     }
 

@@ -78,6 +78,15 @@ export async function fileToBase64(file: File | Blob): Promise<string> {
     });
 }
 
+interface AndroidPdfBridge {
+    downloadPdf?: (base64: string, filename: string) => void;
+    sharePdf?: (base64: string, filename: string, message: string) => void;
+}
+
+function getAndroidBridge(): AndroidPdfBridge | undefined {
+    return (window as Window & { AndroidBridge?: AndroidPdfBridge }).AndroidBridge;
+}
+
 /**
  * Downloads a File or Blob directly to the device.
  * Supports native AndroidBridge in Tauri APK, with fallback to standard web download.
@@ -87,10 +96,11 @@ export async function downloadPdfFile(file: File | Blob, filename: string): Prom
     const cleanFilename = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
 
     // 1. If running in Android APK with native AndroidBridge:
-    if (typeof (window as any).AndroidBridge?.downloadPdf === 'function') {
+    const androidBridge = getAndroidBridge();
+    if (typeof androidBridge?.downloadPdf === 'function') {
         try {
             const base64 = await fileToBase64(file);
-            (window as any).AndroidBridge.downloadPdf(base64, cleanFilename);
+            androidBridge.downloadPdf(base64, cleanFilename);
             return;
         } catch (err) {
             console.error('AndroidBridge download error:', err);
@@ -317,10 +327,11 @@ export async function sharePdfFile({
     const targetPhone = formatWhatsAppPhone(phone);
 
     // 1. If running inside Android APK with native AndroidBridge:
-    if (typeof (window as any).AndroidBridge?.sharePdf === 'function') {
+    const androidBridge = getAndroidBridge();
+    if (typeof androidBridge?.sharePdf === 'function') {
         try {
             const base64 = await fileToBase64(file);
-            (window as any).AndroidBridge.sharePdf(base64, cleanFilename, shareMessage);
+            androidBridge.sharePdf(base64, cleanFilename, shareMessage);
             return { success: true, sharedViaNative: true, method: 'android-bridge' };
         } catch (err) {
             console.error('AndroidBridge share error:', err);
@@ -340,11 +351,12 @@ export async function sharePdfFile({
                 text: shareMessage,
             });
             return { success: true, sharedViaNative: true, method: 'native-files' };
-        } catch (err: any) {
-            if (err?.name === 'AbortError') {
+        } catch (err: unknown) {
+            const errName = err instanceof Error ? err.name : undefined;
+            if (errName === 'AbortError') {
                 return { success: true, sharedViaNative: true, method: 'native-files' };
             }
-            if (err?.name === 'NotAllowedError') {
+            if (errName === 'NotAllowedError') {
                 return { success: false, error: 'GESTURE_EXPIRED' };
             }
             console.warn('Native file share failed, trying text share:', err);
@@ -361,11 +373,12 @@ export async function sharePdfFile({
                 url: pageUrl || undefined,
             });
             return { success: true, sharedViaNative: true, method: 'native-text' };
-        } catch (err: any) {
-            if (err?.name === 'AbortError') {
+        } catch (err: unknown) {
+            const errName = err instanceof Error ? err.name : undefined;
+            if (errName === 'AbortError') {
                 return { success: true, sharedViaNative: true, method: 'native-text' };
             }
-            if (err?.name === 'NotAllowedError') {
+            if (errName === 'NotAllowedError') {
                 return { success: false, error: 'GESTURE_EXPIRED' };
             }
             console.warn('Native text share failed, falling back to download:', err);

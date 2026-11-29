@@ -274,7 +274,7 @@ export default async function BillsPage(
             </div>
 
             <SearchInput placeholder="Search by bill no, customer, vehicle..." />
-            {isAdmin && <PendingBillsList companyId={(session?.user as any)?.companyId || ""} />}
+            {isAdmin && <PendingBillsList companyId={(session?.user as { companyId?: string } | undefined)?.companyId || ""} />}
 
             <Suspense fallback={
                 <div className="space-y-4">
