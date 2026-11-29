@@ -46,6 +46,7 @@ export default auth((req) => {
 
     // Allow public routes
     if (
+        pathname === '/robots.txt' ||
         pathname.startsWith('/login') ||
         pathname.startsWith('/forgot-password') ||
         pathname.startsWith('/reset-password') ||
@@ -116,7 +117,7 @@ export default auth((req) => {
 
 export const config = {
     matcher: [
-        // Match all routes except static files and _next
-        '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+        // Match all routes except static files, robots.txt, and _next
+        '/((?!_next/static|_next/image|favicon.ico|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
     ],
 };

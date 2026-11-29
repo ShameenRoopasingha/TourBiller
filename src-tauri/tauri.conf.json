@@ -4,7 +4,7 @@
   "version": "0.1.1",
   "identifier": "com.vigil.tourmanagement",
   "build": {
-    "frontendDist": "https://vigil-pos.vercel.app",
+    "frontendDist": "https://vigil.bitgard.tech",
     "devUrl": "http://localhost:3000",
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": ""
@@ -20,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' https://vigil-pos.vercel.app; script-src 'self' 'unsafe-inline' https://vigil-pos.vercel.app https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https://vigil-pos.vercel.app https: wss:; frame-ancestors 'none'; base-uri 'self'"
+      "csp": "default-src 'self' https://vigil.bitgard.tech; script-src 'self' 'unsafe-inline' https://vigil.bitgard.tech https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https://vigil.bitgard.tech https: wss:; frame-ancestors 'none'; base-uri 'self'"
     }
   },
   "bundle": {
