@@ -38,6 +38,7 @@ const syncPayloadSchema = z.object({
         .string()
         .regex(/^\$2[aby]\$\d{2}\$.{53}$/, 'Invalid bcrypt password hash format')
         .optional(),
+    emailVerified: z.boolean().optional(),
 });
 
 const GRANTING_STATUSES = new Set(['ACTIVE', 'LIFETIME', 'TRIALING']);
@@ -176,6 +177,7 @@ export async function POST(request: Request) {
                         role: 'ADMIN',
                         companyId: profile.id,
                         tokenVersion: hasExplicitPassword ? 1 : 0,
+                        ...(data.emailVerified ? { emailVerified: new Date() } : {}),
                     },
                 });
 
