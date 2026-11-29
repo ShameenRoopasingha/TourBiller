@@ -32,25 +32,6 @@ const nextConfig: NextConfig = {
           { key: 'X-DNS-Prefetch-Control', value: 'off' },
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
           { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
-          // Content Security Policy against XSS and malicious script injection
-          {
-            key: 'Content-Security-Policy',
-            value: [
-              "default-src 'self'",
-              process.env.NODE_ENV === "production"
-                ? "script-src 'self' 'unsafe-inline' https:"
-                : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https:",
-              "style-src 'self' 'unsafe-inline' https:",
-              "img-src 'self' data: blob: https:",
-              "font-src 'self' data: https:",
-              "connect-src 'self' https: ws: wss:",
-              "object-src 'none'",
-              "frame-ancestors 'self'",
-              "base-uri 'self'",
-              "form-action 'self'",
-              ...(process.env.NODE_ENV === "production" ? ["upgrade-insecure-requests"] : []),
-            ].join('; '),
-          },
         ],
       },
     ];

@@ -14,8 +14,21 @@ jest.mock('@/lib/prisma', () => ({
   prisma: {
     user: {
       findUnique: jest.fn(),
+      update: jest.fn(),
     },
   },
+}));
+
+jest.mock('@/lib/auth', () => ({
+  auth: jest.fn(),
+}));
+
+jest.mock('@/lib/auth-guard', () => ({
+  requireAuth: jest.fn(),
+}));
+
+jest.mock('@/lib/api-rate-limit', () => ({
+  enforceApiRateLimit: jest.fn().mockResolvedValue({ limited: false }),
 }));
 
 jest.mock('@/lib/rate-limit', () => ({
@@ -36,7 +49,9 @@ jest.mock('@/lib/audit', () => ({
 }));
 
 import { prisma } from '@/lib/prisma';
+import { requireAuth } from '@/lib/auth-guard';
 import { POST as workstationCheckPost } from '@/app/api/auth/workstation-check/route';
+import { POST as profileMfaPOST } from '@/app/api/profile/mfa/route';
 
 describe('trusted device token security', () => {
   const baseParams = {
@@ -202,5 +217,54 @@ describe('/api/auth/workstation-check trusted-device 2FA flow', () => {
     const res4 = await workstationCheckPost(req4);
     const json4 = await res4.json();
     expect(json4.code).toBe('MFA_REQUIRED');
+  });
+
+  test('M-5: POST /api/profile/mfa untrust_device clears cookie and revoke_all_devices increments tokenVersion', async () => {
+    (requireAuth as jest.Mock).mockResolvedValue({
+      authorized: true,
+      userId: 'user_1',
+      companyId: 'comp_1',
+      role: 'OWNER',
+    });
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      id: 'user_1',
+      email: 'owner@vigil.lk',
+      role: 'OWNER',
+      companyId: 'comp_1',
+      password: passwordHash,
+      mfaEnabled: true,
+      mfaSecret: encryptedSecret,
+      mfaPendingSecret: null,
+      mfaBackupCodes: [],
+    });
+
+    const resUntrust = await profileMfaPOST(
+      new Request('http://localhost/api/profile/mfa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'untrust_device' }),
+      })
+    );
+    expect(resUntrust.status).toBe(200);
+    expect(resUntrust.headers.get('set-cookie')).toContain('Max-Age=0');
+
+    const resRevokeAll = await profileMfaPOST(
+      new Request('http://localhost/api/profile/mfa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'revoke_all_devices',
+          currentPassword: 'CorrectHorseBattery1!',
+        }),
+      })
+    );
+    expect(resRevokeAll.status).toBe(200);
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'user_1' },
+        data: { tokenVersion: { increment: 1 } },
+      })
+    );
+    expect(resRevokeAll.headers.get('set-cookie')).toContain('Max-Age=0');
   });
 });

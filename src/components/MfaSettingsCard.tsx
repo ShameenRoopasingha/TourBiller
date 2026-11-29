@@ -1,13 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { signOut } from 'next-auth/react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { notify } from '@/lib/notifications';
-import { ShieldCheck, ShieldAlert, Loader2, KeyRound, Copy, Check, RefreshCw } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, Loader2, KeyRound, Copy, Check, RefreshCw, Laptop, LogOut } from 'lucide-react';
 
 interface MfaSettingsCardProps {
     initialEnabled: boolean;
@@ -28,10 +29,45 @@ export function MfaSettingsCard({
     const [plainBackupCodes, setPlainBackupCodes] = useState<string[]>([]);
     const [copiedCodes, setCopiedCodes] = useState(false);
 
-    const [disableMode, setDisableMode] = useState<'none' | 'disable' | 'regenerate'>('none');
+    const [disableMode, setDisableMode] = useState<'none' | 'disable' | 'regenerate' | 'revoke_all'>('none');
     const [currentPassword, setCurrentPassword] = useState('');
     const [confirmCode, setConfirmCode] = useState('');
     const [busy, setBusy] = useState(false);
+    const [currentBrowserTrusted, setCurrentBrowserTrusted] = useState(false);
+
+    useEffect(() => {
+        if (!mfaEnabled) return;
+        fetch('/api/profile/mfa')
+            .then((r) => r.json())
+            .then((d: { success?: boolean; currentBrowserTrusted?: boolean }) => {
+                if (d?.success && typeof d.currentBrowserTrusted === 'boolean') {
+                    setCurrentBrowserTrusted(d.currentBrowserTrusted);
+                }
+            })
+            .catch(() => {});
+    }, [mfaEnabled]);
+
+    const handleUntrustCurrentBrowser = async () => {
+        setBusy(true);
+        try {
+            const res = await fetch('/api/profile/mfa', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'untrust_device' }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                notify.error(data.error || 'Failed to untrust browser.');
+                return;
+            }
+            setCurrentBrowserTrusted(false);
+            notify.success('This browser is no longer trusted. 2FA will be required on next login.');
+        } catch {
+            notify.error('Failed to untrust browser.');
+        } finally {
+            setBusy(false);
+        }
+    };
 
     const startSetup = async () => {
         setBusy(true);
@@ -90,13 +126,16 @@ export function MfaSettingsCard({
         setBusy(true);
         try {
             const isDisable = disableMode === 'disable';
+            const isRevokeAll = disableMode === 'revoke_all';
             const res = await fetch('/api/profile/mfa', {
                 method: isDisable ? 'DELETE' : 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(
                     isDisable
                         ? { currentPassword, code: confirmCode.trim() }
-                        : { action: 'regenerate', currentPassword, code: confirmCode.trim() }
+                        : isRevokeAll
+                          ? { action: 'revoke_all_devices', currentPassword }
+                          : { action: 'regenerate', currentPassword, code: confirmCode.trim() }
                 ),
             });
             const data = await res.json();
@@ -106,9 +145,15 @@ export function MfaSettingsCard({
             }
             if (isDisable) {
                 setMfaEnabled(false);
+                setCurrentBrowserTrusted(false);
                 setPlainBackupCodes([]);
                 setBackupCodesRemaining(0);
                 notify.success('Two-factor authentication disabled.');
+            } else if (isRevokeAll) {
+                setCurrentBrowserTrusted(false);
+                notify.success('All trusted devices and active sessions revoked. Signing out...');
+                await signOut({ callbackUrl: '/login' });
+                return;
             } else {
                 setPlainBackupCodes(data.backupCodes || []);
                 setBackupCodesRemaining((data.backupCodes || []).length);
@@ -260,9 +305,31 @@ export function MfaSettingsCard({
                                 <span className="font-medium text-foreground">Authenticator protection active</span>
                                 <span className="block text-xs text-muted-foreground mt-0.5">
                                     Unused single-use backup codes remaining: <strong>{backupCodesRemaining}</strong>
+                                    {currentBrowserTrusted && ' • This browser is trusted (30-day bypass)'}
                                 </span>
                             </div>
                             <div className="flex flex-wrap gap-2">
+                                {currentBrowserTrusted && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={busy}
+                                        onClick={handleUntrustCurrentBrowser}
+                                    >
+                                        <Laptop className="h-3.5 w-3.5 mr-1.5" />
+                                        Untrust This Browser
+                                    </Button>
+                                )}
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setDisableMode(disableMode === 'revoke_all' ? 'none' : 'revoke_all')}
+                                >
+                                    <LogOut className="h-3.5 w-3.5 mr-1.5" />
+                                    Revoke All Trusted Devices
+                                </Button>
                                 <Button
                                     type="button"
                                     variant="outline"
@@ -288,7 +355,9 @@ export function MfaSettingsCard({
                                 <div className="text-sm font-semibold">
                                     {disableMode === 'disable'
                                         ? 'Confirm password and 2FA code to disable Two-Factor Authentication'
-                                        : 'Confirm password and current 6-digit authenticator code to regenerate backup codes'}
+                                        : disableMode === 'revoke_all'
+                                          ? 'Confirm password to revoke ALL trusted devices & active sessions'
+                                          : 'Confirm password and current 6-digit authenticator code to regenerate backup codes'}
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div className="space-y-1.5">
@@ -300,29 +369,35 @@ export function MfaSettingsCard({
                                             required
                                         />
                                     </div>
-                                    <div className="space-y-1.5">
-                                        <Label htmlFor="mfa-confirm-code">
-                                            {disableMode === 'disable' ? 'Authenticator or Backup Code' : '6-Digit Authenticator Code'}
-                                        </Label>
-                                        <Input
-                                            id="mfa-confirm-code"
-                                            value={confirmCode}
-                                            onChange={(e) => setConfirmCode(e.target.value)}
-                                            placeholder="123456"
-                                            className="font-mono tracking-wider"
-                                            required
-                                        />
-                                    </div>
+                                    {disableMode !== 'revoke_all' && (
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="mfa-confirm-code">
+                                                {disableMode === 'disable' ? 'Authenticator or Backup Code' : '6-Digit Authenticator Code'}
+                                            </Label>
+                                            <Input
+                                                id="mfa-confirm-code"
+                                                value={confirmCode}
+                                                onChange={(e) => setConfirmCode(e.target.value)}
+                                                placeholder="123456"
+                                                className="font-mono tracking-wider"
+                                                required
+                                            />
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="flex gap-2">
                                     <Button
                                         type="submit"
-                                        variant={disableMode === 'disable' ? 'destructive' : 'default'}
+                                        variant={disableMode === 'disable' || disableMode === 'revoke_all' ? 'destructive' : 'default'}
                                         size="sm"
                                         disabled={busy}
                                     >
                                         {busy && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
-                                        {disableMode === 'disable' ? 'Confirm Disable 2FA' : 'Generate Fresh Codes'}
+                                        {disableMode === 'disable'
+                                            ? 'Confirm Disable 2FA'
+                                            : disableMode === 'revoke_all'
+                                              ? 'Confirm Revoke All Devices'
+                                              : 'Generate Fresh Codes'}
                                     </Button>
                                     <Button
                                         type="button"

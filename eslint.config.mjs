@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Scratch worktrees & temporary local scripts:
     ".kilo/**",
+    // Vendored third-party UI registry animations:
+    "components/reactbits/**",
   ]),
 ]);
 

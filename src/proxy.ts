@@ -1,5 +1,6 @@
 import { auth } from '@/lib/auth';
 import { NextResponse } from 'next/server';
+import { buildCspHeader } from '@/lib/csp';
 
 // Routes that drivers are NOT allowed to access
 const ADMIN_ONLY_ROUTES = [
@@ -27,8 +28,21 @@ const ADMIN_ONLY_ROUTES = [
     '/api/vehicle-expenses',
 ];
 
+function forwardWithCsp(req: Request, requestHeaders: Headers, cspHeader: string): NextResponse {
+    const res = NextResponse.next({
+        request: { headers: requestHeaders },
+    });
+    res.headers.set('Content-Security-Policy', cspHeader);
+    return res;
+}
+
 export default auth((req) => {
     const { pathname } = req.nextUrl;
+    const nonce = btoa(crypto.randomUUID());
+    const cspHeader = buildCspHeader(nonce);
+    const requestHeaders = new Headers(req.headers);
+    requestHeaders.set('x-nonce', nonce);
+    requestHeaders.set('Content-Security-Policy', cspHeader);
 
     // Allow public routes
     if (
@@ -48,7 +62,7 @@ export default auth((req) => {
         pathname.startsWith('/api/health') || // Base health check
         pathname.startsWith('/api/driver') // Mobile API routes use Bearer token auth, not cookies
     ) {
-        return NextResponse.next();
+        return forwardWithCsp(req, requestHeaders, cspHeader);
     }
 
     const sessionUser = req.auth?.user as { id?: string; companyId?: string; role?: string } | undefined;
@@ -56,14 +70,18 @@ export default auth((req) => {
     // If not authenticated or session was revoked/invalidated, reject cleanly
     if (!req.auth || !sessionUser?.id || !sessionUser?.companyId) {
         if (pathname.startsWith('/api/')) {
-            return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+            const unauthJson = NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+            unauthJson.headers.set('Content-Security-Policy', cspHeader);
+            return unauthJson;
         }
         const loginUrl = new URL('/login', req.url);
         if (req.headers.get('x-forwarded-proto') === 'https') {
             loginUrl.protocol = 'https:';
         }
         loginUrl.searchParams.set('callbackUrl', pathname);
-        return NextResponse.redirect(loginUrl);
+        const redirectRes = NextResponse.redirect(loginUrl);
+        redirectRes.headers.set('Content-Security-Policy', cspHeader);
+        return redirectRes;
     }
 
     const role = sessionUser.role;
@@ -80,16 +98,20 @@ export default auth((req) => {
 
         if (isAdminRoute || isBlockedBillRoute) {
             if (pathname.startsWith('/api/')) {
-                return NextResponse.json(
+                const forbiddenJson = NextResponse.json(
                     { success: false, error: 'Forbidden: Admin access required' },
                     { status: 403 }
                 );
+                forbiddenJson.headers.set('Content-Security-Policy', cspHeader);
+                return forbiddenJson;
             }
-            return NextResponse.redirect(new URL('/', req.url));
+            const homeRedirect = NextResponse.redirect(new URL('/', req.url));
+            homeRedirect.headers.set('Content-Security-Policy', cspHeader);
+            return homeRedirect;
         }
     }
 
-    return NextResponse.next();
+    return forwardWithCsp(req, requestHeaders, cspHeader);
 });
 
 export const config = {

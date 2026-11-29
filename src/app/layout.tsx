@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import { Orbitron, Space_Grotesk, Inter, JetBrains_Mono, Plus_Jakarta_Sans, Montserrat } from 'next/font/google'
 import './globals.css'
 import Image from 'next/image'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { Sidebar } from '@/components/Sidebar'
 import { SidebarProvider, SidebarInset, SidebarTrigger } from '@/components/ui/sidebar'
 import { ThemeProvider } from '@/components/ThemeProvider'
@@ -83,7 +83,12 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode
 }) {
-  const [session, cookieStore] = await Promise.all([cachedAuth(), cookies()]);
+  const [session, cookieStore, headerStore] = await Promise.all([
+    cachedAuth(),
+    cookies(),
+    headers(),
+  ]);
+  const nonce = headerStore.get('x-nonce') || undefined;
   const defaultOpen = cookieStore.get('sidebar_state')?.value !== 'false';
   const sessionCompanyId = (session?.user as { companyId?: string } | undefined)?.companyId;
   const subStatus = sessionCompanyId ? await getCompanySubscriptionStatus(sessionCompanyId) : null;
@@ -109,7 +114,7 @@ export default async function RootLayout({
         className={`${orbitron.variable} ${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable} ${plusJakartaSans.variable} ${montserrat.variable} ${inter.className} font-sans antialiased`}
         suppressHydrationWarning
       >
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange={false}>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange={false} nonce={nonce}>
           <UnsavedChangesProvider>
             <AmbientAtmosphere />
           {session ? (

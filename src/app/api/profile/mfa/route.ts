@@ -12,6 +12,7 @@ import {
     encryptMfaSecret,
     generateBackupCodes,
     generateTotpSecret,
+    parseCookieValue,
     verifyMfaChallengeAgainstUser,
     verifyTotpCode,
 } from '@/lib/mfa';
@@ -30,6 +31,13 @@ const beginOrEnableSchema = z.discriminatedUnion('action', [
         action: z.literal('regenerate'),
         currentPassword: z.string().min(1).max(200),
         code: z.string().trim().min(6).max(32),
+    }),
+    z.object({
+        action: z.literal('untrust_device'),
+    }),
+    z.object({
+        action: z.literal('revoke_all_devices'),
+        currentPassword: z.string().min(1).max(200),
     }),
 ]);
 
@@ -64,11 +72,16 @@ export async function GET(req: Request) {
         return NextResponse.json({ success: false, error: 'User not found' }, { status: 404 });
     }
 
+    const hasTrustedDeviceCookie = Boolean(
+        parseCookieValue(req.headers.get('cookie'), TRUSTED_DEVICE_COOKIE_NAME)
+    );
+
     return NextResponse.json(
         {
             success: true,
             mfaEnabled: user.mfaEnabled,
             backupCodesRemaining: user.mfaBackupCodes?.length ?? 0,
+            currentBrowserTrusted: hasTrustedDeviceCookie,
         },
         { headers: { 'Cache-Control': 'no-store' } }
     );
@@ -201,6 +214,66 @@ export async function POST(req: Request) {
             },
             { headers: { 'Cache-Control': 'no-store' } }
         );
+    }
+
+    if (parsed.data.action === 'untrust_device') {
+        await recordAuditLog({
+            companyId: user.companyId,
+            actorId: user.id,
+            actorRole: user.role,
+            action: 'MFA_DEVICE_UNTRUSTED',
+            resourceType: 'User',
+            resourceId: user.id,
+            ipAddress: hashIpAddress(getClientIp(req)),
+        });
+
+        const res = NextResponse.json(
+            { success: true, deviceUntrusted: true },
+            { headers: { 'Cache-Control': 'no-store' } }
+        );
+        res.cookies.set(TRUSTED_DEVICE_COOKIE_NAME, '', {
+            httpOnly: true,
+            sameSite: 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            path: '/',
+            maxAge: 0,
+        });
+        return res;
+    }
+
+    if (parsed.data.action === 'revoke_all_devices') {
+        const passwordOk = await bcrypt.compare(parsed.data.currentPassword, user.password);
+        if (!passwordOk) {
+            return NextResponse.json({ success: false, error: 'Incorrect current password.' }, { status: 401 });
+        }
+
+        await prisma.user.update({
+            where: { id: user.id },
+            data: { tokenVersion: { increment: 1 } },
+        });
+
+        await recordAuditLog({
+            companyId: user.companyId,
+            actorId: user.id,
+            actorRole: user.role,
+            action: 'MFA_ALL_DEVICES_REVOKED',
+            resourceType: 'User',
+            resourceId: user.id,
+            ipAddress: hashIpAddress(getClientIp(req)),
+        });
+
+        const res = NextResponse.json(
+            { success: true, revokedAll: true },
+            { headers: { 'Cache-Control': 'no-store' } }
+        );
+        res.cookies.set(TRUSTED_DEVICE_COOKIE_NAME, '', {
+            httpOnly: true,
+            sameSite: 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            path: '/',
+            maxAge: 0,
+        });
+        return res;
     }
 
     // action === 'regenerate'

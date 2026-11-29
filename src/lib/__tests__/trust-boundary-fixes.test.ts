@@ -47,6 +47,7 @@ import { getTripActivities } from '@/lib/trip-activity-actions';
 import { POST as driverLoginPOST } from '@/app/api/driver/login/route';
 import { GET as exchangeRateGET } from '@/app/api/exchange-rate/route';
 import { POST as businessProfilePOST } from '@/app/api/business-profile/route';
+import { buildCspHeader } from '@/lib/csp';
 
 describe('Trust Boundary Hardening Regressions', () => {
   const secretBase32 = 'JBSWY3DPEHPK3PXP';
@@ -173,5 +174,14 @@ describe('Trust Boundary Hardening Regressions', () => {
       })
     );
     expect(badBp.status).toBe(400);
+  });
+
+  test('M-4: buildCspHeader uses strict script-src nonce in production while preserving style-src', () => {
+    const prodCsp = buildCspHeader('test_nonce_123', true);
+    expect(prodCsp).toContain("script-src 'self' 'nonce-test_nonce_123' 'strict-dynamic' https:");
+    expect(prodCsp).not.toContain("'unsafe-eval'");
+    expect(prodCsp).toContain("style-src 'self' 'unsafe-inline' https:");
+    expect(prodCsp).toContain("object-src 'none'");
+    expect(prodCsp).toContain('upgrade-insecure-requests');
   });
 });
