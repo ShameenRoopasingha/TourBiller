@@ -1,27 +1,30 @@
-name: Supabase Keep Alive
+name: Supabase Direct Keep Alive
 
 on:
   schedule:
-    # Run every 3 days at midnight UTC
-    - cron: '0 0 */3 * *'
-  workflow_dispatch: # Allows manual triggering from the GitHub Actions tab
+    # Secondary heartbeat every 2 days at 03:00 UTC
+    - cron: '0 3 */2 * *'
+  workflow_dispatch:
 
 jobs:
   ping-database:
     runs-on: ubuntu-latest
     steps:
-      - name: Install PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
-
-      - name: Ping Database
+      - name: Ping Database (Direct or HTTP Fallback)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          APP_URL: ${{ secrets.APP_URL }}
         run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "Error: DATABASE_URL secret is not set."
-            echo "Please add it to your repository secrets (Settings > Secrets and variables > Actions)."
-            exit 1
+          if [ -n "$DATABASE_URL" ]; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+            echo "Pinging database directly via PostgreSQL..."
+            psql "$DATABASE_URL" -c "SELECT 1;"
+            echo "Direct database ping successful!"
+          else
+            TARGET_URL="${APP_URL:-https://vigil.bitgard.tech}"
+            TARGET_URL="${TARGET_URL%/}"
+            echo "DATABASE_URL secret not configured; pinging ${TARGET_URL}/api/keepalive instead..."
+            code=$(curl -sS --retry 3 --retry-delay 5 --max-time 25 -o /dev/null -w "%{http_code}" "${TARGET_URL}/api/keepalive")
+            echo "Keepalive HTTP status: $code"
+            [ "$code" = "200" ]
           fi
-          echo "Pinging database to keep it alive..."
-          psql "$DATABASE_URL" -c "SELECT 1;"
-          echo "Ping successful!"
