@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/lib/notifications';
-import { Loader2, Plus, Trash2, Shield, Truck, Search, CheckCircle2, Clock, MailCheck, Send, KeyRound, Copy, ExternalLink } from 'lucide-react';
+import { Loader2, Plus, Trash2, Shield, Truck, Search, CheckCircle2, Clock, MailCheck, Send, KeyRound, Copy, ExternalLink, IdCard, BellRing } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
@@ -48,9 +48,41 @@ type User = {
     name: string;
     email: string;
     role: string;
+    phone?: string | null;
+    licenseNo?: string | null;
+    licenseExpiry?: string | Date | null;
     emailVerified: Date | null;
     createdAt: Date;
 };
+
+function renderLicenseBadge(licenseNo?: string | null, licenseExpiry?: string | Date | null) {
+    if (!licenseNo && !licenseExpiry) {
+        return <span className="text-xs text-muted-foreground">Not recorded</span>;
+    }
+    const expDate = licenseExpiry ? new Date(licenseExpiry) : null;
+    const daysLeft = expDate && !Number.isNaN(expDate.getTime())
+        ? Math.ceil((expDate.getTime() - Date.now()) / 86_400_000)
+        : null;
+    const statusClass =
+        daysLeft === null
+            ? 'bg-muted text-muted-foreground'
+            : daysLeft <= 0
+                ? 'bg-red-500/10 text-red-600 border-red-500/30'
+                : daysLeft <= 30
+                    ? 'bg-amber-500/10 text-amber-600 border-amber-500/30'
+                    : 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30';
+
+    return (
+        <div className="space-y-0.5">
+            {licenseNo && <div className="text-xs font-mono font-medium">{licenseNo}</div>}
+            {daysLeft !== null && (
+                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusClass}`}>
+                    {daysLeft <= 0 ? 'EXPIRED' : daysLeft <= 30 ? `Expiring in ${daysLeft}d` : `Valid (${expDate!.toLocaleDateString('en-GB')})`}
+                </span>
+            )}
+        </div>
+    );
+}
 
 export default function UsersPage() {
     const router = useRouter();
@@ -84,6 +116,17 @@ export default function UsersPage() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [role, setRole] = useState('DRIVER');
+    const [phone, setPhone] = useState('');
+    const [licenseNo, setLicenseNo] = useState('');
+    const [licenseExpiry, setLicenseExpiry] = useState('');
+
+    // Edit Driver License & Phone dialog state
+    const [editUserTarget, setEditUserTarget] = useState<User | null>(null);
+    const [editPhone, setEditPhone] = useState('');
+    const [editLicenseNo, setEditLicenseNo] = useState('');
+    const [editLicenseExpiry, setEditLicenseExpiry] = useState('');
+    const [isSavingCompliance, setIsSavingCompliance] = useState(false);
+    const [isRunningDigest, setIsRunningDigest] = useState(false);
 
     // Fuse.js Fuzzy search for users
     const { query: searchQuery, setQuery: setSearchQuery, results: filteredUsers } = useFuzzySearch(
@@ -130,6 +173,9 @@ export default function UsersPage() {
         formData.append('email', email);
         formData.append('password', password);
         formData.append('role', role);
+        if (phone.trim()) formData.append('phone', phone.trim());
+        if (licenseNo.trim()) formData.append('licenseNo', licenseNo.trim());
+        if (licenseExpiry.trim()) formData.append('licenseExpiry', licenseExpiry.trim());
 
         try {
             const response = await fetch('/api/users', {
@@ -146,6 +192,9 @@ export default function UsersPage() {
                 setEmail('');
                 setPassword('');
                 setRole('DRIVER');
+                setPhone('');
+                setLicenseNo('');
+                setLicenseExpiry('');
                 await initFetch();
             } else {
                 setError(result.error || 'Failed to create user');
@@ -250,8 +299,101 @@ export default function UsersPage() {
         }
     };
 
+    const openEditCompliance = (user: User) => {
+        setEditUserTarget(user);
+        setEditPhone(user.phone || '');
+        setEditLicenseNo(user.licenseNo || '');
+        setEditLicenseExpiry(user.licenseExpiry ? new Date(user.licenseExpiry).toISOString().slice(0, 10) : '');
+    };
+
+    const handleSaveCompliance = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!editUserTarget) return;
+        setIsSavingCompliance(true);
+        try {
+            const res = await fetch(`/api/users/${editUserTarget.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    phone: editPhone.trim() || null,
+                    licenseNo: editLicenseNo.trim() || null,
+                    licenseExpiry: editLicenseExpiry.trim() || null,
+                }),
+            });
+            const json = await res.json();
+            if (!res.ok || !json.success) {
+                notify.error(json.error || 'Failed to update driver compliance');
+                return;
+            }
+            notify.success('Driver phone & license details updated');
+            setEditUserTarget(null);
+            await initFetch();
+        } catch {
+            notify.error('Failed to update driver compliance');
+        } finally {
+            setIsSavingCompliance(false);
+        }
+    };
+
+    const handleRunExpiryDigest = async () => {
+        setIsRunningDigest(true);
+        try {
+            const res = await fetch('/api/alerts/expiry-digest', { method: 'POST' });
+            const json = await res.json();
+            if (!res.ok || !json.success) {
+                notify.error(json.error || 'Failed to dispatch expiry alerts');
+                return;
+            }
+            const d = json.data;
+            if (!d || d.alertCount === 0) {
+                notify.success('All vehicle & driver licenses are currently compliant (0 alerts due).');
+            } else {
+                notify.success(`Found ${d.alertCount} alert(s). Email delivered via ${d.channel}; ${d.driverPushesSent} driver push alert(s) sent.`);
+            }
+        } catch {
+            notify.error('Failed to run expiry digest');
+        } finally {
+            setIsRunningDigest(false);
+        }
+    };
+
     return (
         <div className="container mx-auto py-8 px-4 max-w-6xl">
+            {/* Edit Driver License & Phone Dialog */}
+            <Dialog open={Boolean(editUserTarget)} onOpenChange={(o) => !o && setEditUserTarget(null)}>
+                <DialogContent className="max-w-md">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <IdCard className="h-5 w-5 text-primary" />
+                            Driver Contact &amp; License Compliance
+                        </DialogTitle>
+                        <DialogDescription>
+                            Update contact phone and driving license expiry for <strong>{editUserTarget?.name}</strong>.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={handleSaveCompliance} className="space-y-4">
+                        <div className="space-y-1.5">
+                            <label className="text-sm font-medium">Phone Number</label>
+                            <Input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="+94 77 123 4567" />
+                        </div>
+                        <div className="space-y-1.5">
+                            <label className="text-sm font-medium">Driving License No</label>
+                            <Input value={editLicenseNo} onChange={(e) => setEditLicenseNo(e.target.value)} placeholder="B1234567" />
+                        </div>
+                        <div className="space-y-1.5">
+                            <label className="text-sm font-medium">License Expiry Date</label>
+                            <Input type="date" value={editLicenseExpiry} onChange={(e) => setEditLicenseExpiry(e.target.value)} />
+                        </div>
+                        <DialogFooter>
+                            <Button type="button" variant="ghost" onClick={() => setEditUserTarget(null)}>Cancel</Button>
+                            <Button type="submit" disabled={isSavingCompliance}>
+                                {isSavingCompliance && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                Save Compliance
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
             {/* Delete Confirmation Alert Dialog */}
             <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
                 <AlertDialogContent>
@@ -400,15 +542,26 @@ export default function UsersPage() {
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-6">
                 <div>
                     <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Users & Staff</h1>
-                    <p className="text-muted-foreground text-sm">Manage admin and driver accounts with open-source email verification</p>
+                    <p className="text-muted-foreground text-sm">Manage admin and driver accounts, license expiries, and compliance alerts</p>
                 </div>
-                <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-                    <DialogTrigger asChild>
-                        <Button className="w-full sm:w-auto shadow-xs">
-                            <Plus className="mr-2 h-4 w-4" />
-                            Add User
-                        </Button>
-                    </DialogTrigger>
+                <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleRunExpiryDigest}
+                        disabled={isRunningDigest}
+                        className="w-full sm:w-auto"
+                    >
+                        {isRunningDigest ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <BellRing className="mr-2 h-4 w-4" />}
+                        Send Expiry Digest
+                    </Button>
+                    <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+                        <DialogTrigger asChild>
+                            <Button className="w-full sm:w-auto shadow-xs">
+                                <Plus className="mr-2 h-4 w-4" />
+                                Add User
+                            </Button>
+                        </DialogTrigger>
                     <DialogContent>
                         <DialogHeader>
                             <DialogTitle>Create New User</DialogTitle>
@@ -477,6 +630,22 @@ export default function UsersPage() {
                                     </Button>
                                 </div>
                             </div>
+                            <div className="space-y-2">
+                                <label className="text-sm font-medium">Phone (Optional)</label>
+                                <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+94 77 123 4567" />
+                            </div>
+                            {role === 'DRIVER' && (
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <label className="text-sm font-medium">License No</label>
+                                        <Input value={licenseNo} onChange={(e) => setLicenseNo(e.target.value)} placeholder="B1234567" />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <label className="text-sm font-medium">License Expiry</label>
+                                        <Input type="date" value={licenseExpiry} onChange={(e) => setLicenseExpiry(e.target.value)} />
+                                    </div>
+                                </div>
+                            )}
                             <DialogFooter>
                                 <Button type="submit" disabled={creating} className="w-full sm:w-auto">
                                     {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -486,6 +655,7 @@ export default function UsersPage() {
                         </form>
                     </DialogContent>
                 </Dialog>
+                </div>
             </div>
 
             <Card>
@@ -613,18 +783,22 @@ export default function UsersPage() {
                                     <TableHeader>
                                         <TableRow>
                                             <TableHead>Name</TableHead>
-                                            <TableHead>Email</TableHead>
+                                            <TableHead>Email &amp; Phone</TableHead>
                                             <TableHead>Role</TableHead>
+                                            <TableHead>Driver License</TableHead>
                                             <TableHead>Email Status</TableHead>
                                             <TableHead>Created</TableHead>
-                                            <TableHead className="w-[80px] text-right">Actions</TableHead>
+                                            <TableHead className="w-[120px] text-right">Actions</TableHead>
                                         </TableRow>
                                     </TableHeader>
                                     <TableBody>
                                         {filteredUsers.map((user) => (
                                             <TableRow key={user.id}>
                                                 <TableCell className="font-medium">{user.name}</TableCell>
-                                                <TableCell>{user.email}</TableCell>
+                                                <TableCell>
+                                                    <div>{user.email}</div>
+                                                    {user.phone && <div className="text-xs text-muted-foreground">{user.phone}</div>}
+                                                </TableCell>
                                                 <TableCell>
                                                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                                                         user.role === 'ADMIN'
@@ -638,6 +812,11 @@ export default function UsersPage() {
                                                         )}
                                                         {user.role}
                                                     </span>
+                                                </TableCell>
+                                                <TableCell>
+                                                    {user.role === 'DRIVER'
+                                                        ? renderLicenseBadge(user.licenseNo, user.licenseExpiry)
+                                                        : <span className="text-xs text-muted-foreground">&mdash;</span>}
                                                 </TableCell>
                                                 <TableCell>
                                                     {user.emailVerified ? (
@@ -670,6 +849,14 @@ export default function UsersPage() {
                                                 </TableCell>
                                                 <TableCell className="text-right">
                                                     <div className="flex items-center justify-end gap-1">
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            title="Edit Phone & License Compliance"
+                                                            onClick={() => openEditCompliance(user)}
+                                                        >
+                                                            <IdCard className="h-4 w-4" />
+                                                        </Button>
                                                         <Button
                                                             variant="ghost"
                                                             size="icon"

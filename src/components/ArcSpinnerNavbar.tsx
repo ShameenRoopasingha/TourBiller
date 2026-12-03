@@ -21,7 +21,8 @@ import {
   ChevronRight,
   Map,
   FileText,
-  UserCog
+  UserCog,
+  Wallet
 } from 'lucide-react';
 
 interface ArcItem {
@@ -45,6 +46,7 @@ const ARC_NAV_ITEMS: ArcItem[] = [
   { id: 'bills', name: 'Billing / Bills', href: '/bills', icon: FileText, lightColor: '#10b981', darkColor: '#34d399' },
   { id: 'customers', name: 'Customers', href: '/customers', icon: Users, lightColor: '#0891b2', darkColor: '#38bdf8' },
   { id: 'reports', name: 'Reports', href: '/reports', icon: BarChart3, lightColor: '#0d9488', darkColor: '#2dd4bf' },
+  { id: 'settlements', name: 'Driver Batta', href: '/settlements', icon: Wallet, lightColor: '#b45309', darkColor: '#f59e0b' },
   { id: 'users', name: 'User Accounts', href: '/users', icon: UserCog, lightColor: '#e11d48', darkColor: '#fb7185' },
   { id: 'settings', name: 'Settings', href: '/settings', icon: Settings, lightColor: '#475569', darkColor: '#94a3b8' },
 ];

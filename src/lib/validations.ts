@@ -455,6 +455,8 @@ export const BookingDbSchema = BookingSchema.extend({
 export type Booking = z.infer<typeof BookingDbSchema>;
 
 export type BookingWithDriver = Booking & {
+  guestTrackingEnabled?: boolean;
+  guestTrackingExpiresAt?: Date | string | null;
   driver?: {
     id: string;
     name: string;
@@ -654,9 +656,21 @@ export const UserCreateSchema = z.object({
   email: z.string().email('Valid email is required'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
   role: z.enum(['ADMIN', 'DRIVER', 'STAFF', 'MODERATOR', 'SUPERADMIN', 'OWNER']).or(z.string()).default('DRIVER'),
+  phone: z.string().trim().max(40).optional().or(z.literal('')),
+  licenseNo: z.string().trim().max(80).optional().or(z.literal('')),
+  licenseExpiry: z.string().trim().optional().or(z.literal('')),
 });
 
 export type UserCreateInput = z.infer<typeof UserCreateSchema>;
+
+export const UserComplianceSchema = z.object({
+  userId: z.string().min(1, 'User ID is required'),
+  phone: z.string().trim().max(40).optional().nullable(),
+  licenseNo: z.string().trim().max(80).optional().nullable(),
+  licenseExpiry: z.string().trim().optional().nullable(),
+});
+
+export type UserComplianceInput = z.infer<typeof UserComplianceSchema>;
 
 // Profile update
 export const ProfileUpdateSchema = z.object({
@@ -779,6 +793,27 @@ export const DriverHandoverOptionsSchema = z.object({
 });
 
 export type DriverHandoverOptions = z.infer<typeof DriverHandoverOptionsSchema>;
+
+// Driver Batta & Settlement Schema
+export const DriverSettlementCreateSchema = z.object({
+  driverId: z.string().min(1, 'Driver is required'),
+  bookingId: z.string().nullish().transform((v) => v || undefined),
+  periodStart: z.coerce.date(),
+  periodEnd: z.coerce.date(),
+  tripDays: z.coerce.number().int().min(1).max(365).default(1),
+  nightHalts: z.coerce.number().int().min(0).max(365).default(0),
+  dailyBattaRate: z.coerce.number().min(0).max(1000000).default(0),
+  nightHaltRate: z.coerce.number().min(0).max(1000000).default(0),
+  commissionAmount: z.coerce.number().min(0).max(10000000).default(0),
+  extraAllowance: z.coerce.number().min(0).max(10000000).default(0),
+  advanceDeducted: z.coerce.number().min(0).max(10000000).default(0),
+  notes: z.string().trim().max(500).nullish().transform((v) => v || undefined),
+}).refine((d) => d.periodEnd >= d.periodStart, {
+  message: 'Period end date must be on or after start date',
+  path: ['periodEnd'],
+});
+
+export type DriverSettlementCreateInput = z.infer<typeof DriverSettlementCreateSchema>;
 
 
 

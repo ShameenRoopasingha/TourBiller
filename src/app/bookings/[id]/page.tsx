@@ -9,6 +9,7 @@ import { CancelBookingButton } from '@/components/CancelBookingButton';
 import { BookingDriverAssigner } from '@/components/BookingDriverAssigner';
 import { BookingVehicleSwapper } from '@/components/BookingVehicleSwapper';
 import { BookingDateEditor } from '@/components/BookingDateEditor';
+import { BookingGuestShareCard } from '@/components/BookingGuestShareCard';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -357,6 +358,16 @@ export default async function BookingDetailsPage(props: {
                             pendingHandoverRequest={pendingHandoverRequest}
                         />
                     </div>
+
+                    {/* Tourist / Agent Shareable Live Trip Link */}
+                    <BookingGuestShareCard
+                        bookingId={booking.id}
+                        customerName={booking.customerName}
+                        bookingStatus={booking.status}
+                        initialEnabled={Boolean(booking.guestTrackingEnabled)}
+                        initialExpiresAt={booking.guestTrackingExpiresAt ?? null}
+                        isAdmin={auth.role === 'ADMIN' || auth.role === 'OWNER'}
+                    />
 
                     {/* Trip Activities & Handover Audit */}
                     {booking.tripActivities && booking.tripActivities.length > 0 && (

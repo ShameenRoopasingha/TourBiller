@@ -162,6 +162,7 @@ export function NotificationBell() {
                                 else if (alert.type === 'BILLING') href = '/bills';
                                 else if (alert.type === 'TOUR') href = '/bookings';
                                 else if (alert.type === 'MAINTENANCE') href = `/vehicles?expenseVehicleNo=${encodeURIComponent(alert.title)}`;
+                                else if (alert.type === 'DRIVER_LICENSE') href = '/users';
                                 else if (alert.type === 'EXPENSE') href = '/reports';
 
                                 return (

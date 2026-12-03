@@ -9,6 +9,7 @@ const ADMIN_ONLY_ROUTES = [
     '/tour-schedules',
     '/quotations',
     '/users',
+    '/settlements',
     '/bookings',
     '/calendar',
     '/reports',
@@ -21,6 +22,8 @@ const ADMIN_ONLY_ROUTES = [
     '/api/email/send',
     '/api/vehicles',
     '/api/users',
+    '/api/settlements',
+    '/api/alerts',
     '/api/drivers',
     '/api/fleet',
     '/api/bills',
@@ -53,6 +56,8 @@ export default auth((req) => {
         pathname.startsWith('/subscription-required') ||
         pathname.startsWith('/privacy') ||
         pathname.startsWith('/terms') ||
+        pathname.startsWith('/track/') ||
+        pathname.startsWith('/api/track/') ||
         pathname.startsWith('/api/auth') ||
         pathname.startsWith('/api/keepalive') ||
         pathname.startsWith('/api/bitgard/subscription-sync') ||

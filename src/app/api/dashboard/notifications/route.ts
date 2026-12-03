@@ -22,7 +22,7 @@ export async function GET() {
         dayAfterTomorrow.setDate(todayStart.getDate() + 2);
         const twoDaysAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000);
 
-        const [vehicles, pendingTours, pendingRequests] = await Promise.all([
+        const [vehicles, driversWithLicenses, pendingTours, pendingRequests] = await Promise.all([
             prisma.vehicle.findMany({
                 where: { companyId, status: 'ACTIVE' },
                 select: {
@@ -37,6 +37,15 @@ export async function GET() {
                     lastWashMileage: true,
                     insuranceExpiry: true,
                     revenueLicenseExpiry: true,
+                },
+            }),
+            prisma.user.findMany({
+                where: { companyId, role: 'DRIVER', licenseExpiry: { not: null } },
+                select: {
+                    id: true,
+                    name: true,
+                    licenseNo: true,
+                    licenseExpiry: true,
                 },
             }),
             prisma.booking.findMany({
@@ -101,6 +110,21 @@ export async function GET() {
                 message: `Maintenance needed: ${alerts.join(', ')}`,
                 type: 'MAINTENANCE',
             }] : [];
+        });
+
+        const driverLicenseAlerts = driversWithLicenses.flatMap((driver) => {
+            if (!driver.licenseExpiry) return [];
+            const daysRemaining = Math.ceil((driver.licenseExpiry.getTime() - now.getTime()) / 86_400_000);
+            if (daysRemaining > 30) return [];
+            return [{
+                id: `drv-lic-${driver.id}`,
+                entityId: driver.id,
+                title: `Driver License: ${driver.name}`,
+                message: daysRemaining <= 0
+                    ? `Driving license ${driver.licenseNo ? `(${driver.licenseNo}) ` : ''}has EXPIRED!`
+                    : `Driving license ${driver.licenseNo ? `(${driver.licenseNo}) ` : ''}expires in ${daysRemaining} day(s).`,
+                type: 'DRIVER_LICENSE',
+            }];
         });
 
         const billingAlerts = pendingTours.map((tour) => ({
@@ -169,6 +193,7 @@ export async function GET() {
                 maintenanceAlerts: [
                     ...urgentDispatchAlerts,
                     ...(allowMaintenanceAlerts ? maintenanceAlerts : []),
+                    ...driverLicenseAlerts,
                     ...billingAlerts,
                     ...upcomingAlerts,
                     ...expenseAlerts

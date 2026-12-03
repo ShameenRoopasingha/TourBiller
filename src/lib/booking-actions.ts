@@ -19,6 +19,7 @@ import { formatActionError } from '@/lib/error-handler';
 import { formatAppDate, formatAppDateTime } from '@/lib/date-utils';
 import { checkTierFeature } from '@/lib/subscription';
 import { recordAuditLog } from '@/lib/audit';
+import { notifyDriverById } from '@/lib/push-notifications';
 
 
 /**
@@ -102,6 +103,14 @@ export async function createBooking(formData: FormData): Promise<ActionResult<st
                 vehicleId: fleetVehicle?.id || null,
             },
         });
+
+        if (booking.driverId) {
+            void notifyDriverById(booking.driverId, {
+                title: `New Tour Assigned: ${booking.vehicleNo}`,
+                body: `${booking.customerName}${booking.destination ? ` • ${booking.destination}` : ''} (${formatAppDate(booking.startDate)})`,
+                data: { type: 'BOOKING_ASSIGNED', bookingId: booking.id },
+            });
+        }
 
         revalidateFor('booking');
 
@@ -373,6 +382,14 @@ export async function assignDriverToBooking(
             }
         });
 
+        if (driverId && driverId !== previousDriverId) {
+            void notifyDriverById(driverId, {
+                title: booking.status === 'ONGOING' ? `Handover Tour Assigned: ${booking.vehicleNo}` : `Tour Assigned: ${booking.vehicleNo}`,
+                body: `${booking.customerName}${booking.destination ? ` • ${booking.destination}` : ''} (${formatAppDate(booking.startDate)})`,
+                data: { type: 'BOOKING_ASSIGNED', bookingId },
+            });
+        }
+
         revalidateFor('booking');
         return { success: true };
     } catch (error) {
@@ -601,6 +618,14 @@ export async function swapBookingVehicle(
             },
         });
 
+        if (booking.driverId) {
+            void notifyDriverById(booking.driverId, {
+                title: `Vehicle Swapped: ${oldVehicleNo} → ${newVehicleNo}`,
+                body: `Replacement vehicle assigned for ${booking.customerName}. Open tour for details.`,
+                data: { type: 'VEHICLE_SWAPPED', bookingId },
+            });
+        }
+
         revalidateFor('booking');
         revalidateFor('vehicle');
         revalidatePath(`/bookings/${bookingId}`);
@@ -767,6 +792,12 @@ export async function updateBookingDates(
                     type: 'NOTE',
                     note: `Tour dates updated by admin. New End Date: ${newEndDate ? formatAppDateTime(newEndDate) : 'Open/Single Day'} (Start: ${formatAppDateTime(newStartDate)}).`,
                 },
+            });
+
+            void notifyDriverById(booking.driverId, {
+                title: `Tour Schedule Updated: ${booking.vehicleNo}`,
+                body: `${booking.customerName} updated to ${formatAppDate(newStartDate)}${newEndDate ? ` – ${formatAppDate(newEndDate)}` : ''}.`,
+                data: { type: 'BOOKING_UPDATED', bookingId: booking.id },
             });
         }
 

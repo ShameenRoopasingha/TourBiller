@@ -3,7 +3,7 @@
 import { prisma } from '@/lib/prisma';
 import { requireAuth, requireAdmin } from '@/lib/auth-guard';
 import bcrypt from 'bcrypt';
-import { type ActionResult, type DriverAvailabilityConflict, UserCreateSchema } from '@/lib/validations';
+import { type ActionResult, type DriverAvailabilityConflict, UserComplianceSchema, UserCreateSchema } from '@/lib/validations';
 import { revalidatePath } from 'next/cache';
 import { formatActionError } from '@/lib/error-handler';
 import crypto from 'crypto';
@@ -124,6 +124,9 @@ export type UserData = {
     name: string;
     email: string;
     role: string;
+    phone: string | null;
+    licenseNo: string | null;
+    licenseExpiry: Date | null;
     emailVerified: Date | null;
     createdAt: Date;
 };
@@ -146,6 +149,9 @@ export async function getUsers(): Promise<ActionResult<UserData[]>> {
                 name: true,
                 email: true,
                 role: true,
+                phone: true,
+                licenseNo: true,
+                licenseExpiry: true,
                 emailVerified: true,
                 createdAt: true,
             },
@@ -175,6 +181,9 @@ export async function createUser(formData: FormData): Promise<ActionResult<strin
             email: formData.get('email'),
             password: formData.get('password'),
             role: formData.get('role') || 'DRIVER',
+            phone: (formData.get('phone') as string) || '',
+            licenseNo: (formData.get('licenseNo') as string) || '',
+            licenseExpiry: (formData.get('licenseExpiry') as string) || '',
         };
 
         const parsed = UserCreateSchema.safeParse(rawData);
@@ -182,7 +191,9 @@ export async function createUser(formData: FormData): Promise<ActionResult<strin
             return { success: false, error: parsed.error.issues[0]?.message || 'Invalid user data' };
         }
 
-        const { name, email, password, role } = parsed.data;
+        const { name, email, password, role, phone, licenseNo, licenseExpiry } = parsed.data;
+        const parsedLicenseExpiry =
+            licenseExpiry && !Number.isNaN(Date.parse(licenseExpiry)) ? new Date(licenseExpiry) : null;
 
         const quotaCheck = await checkUserCreationQuota(companyId, role);
         if (!quotaCheck.allowed) {
@@ -210,6 +221,9 @@ export async function createUser(formData: FormData): Promise<ActionResult<strin
                 email,
                 password: hashedPassword,
                 role,
+                phone: phone || null,
+                licenseNo: licenseNo || null,
+                licenseExpiry: parsedLicenseExpiry,
             },
         });
 
@@ -501,5 +515,56 @@ export async function adminGenerateResetLink(userId: string): Promise<ActionResu
         };
     } catch (error) {
         return formatActionError(error, 'Failed to generate reset link');
+    }
+}
+
+export async function updateUserCompliance(
+    userId: string,
+    rawInput: { phone?: string | null; licenseNo?: string | null; licenseExpiry?: string | null }
+): Promise<ActionResult<void>> {
+    try {
+        const authCheck = await requireAdmin();
+        if (!authCheck.authorized) {
+            return { success: false, error: authCheck.error };
+        }
+        const parsed = UserComplianceSchema.safeParse({ userId, ...rawInput });
+        if (!parsed.success) {
+            return { success: false, error: parsed.error.issues[0]?.message || 'Invalid compliance details' };
+        }
+
+        const expiryVal = parsed.data.licenseExpiry?.trim();
+        const licenseExpiryDate =
+            expiryVal && !Number.isNaN(Date.parse(expiryVal)) ? new Date(expiryVal) : null;
+
+        const res = await prisma.user.updateMany({
+            where: { id: parsed.data.userId, companyId: authCheck.companyId },
+            data: {
+                phone: parsed.data.phone?.trim() || null,
+                licenseNo: parsed.data.licenseNo?.trim() || null,
+                licenseExpiry: licenseExpiryDate,
+            },
+        });
+
+        if (res.count === 0) {
+            return { success: false, error: 'User not found in company' };
+        }
+
+        await recordAuditLog({
+            companyId: authCheck.companyId,
+            actorId: authCheck.userId,
+            actorRole: authCheck.role,
+            action: 'USER_COMPLIANCE_UPDATED',
+            resourceType: 'User',
+            resourceId: parsed.data.userId,
+            metadata: {
+                licenseNo: parsed.data.licenseNo || null,
+                licenseExpiry: licenseExpiryDate?.toISOString() || null,
+            },
+        });
+
+        revalidatePath('/users');
+        return { success: true };
+    } catch (error) {
+        return formatActionError(error, 'Failed to update driver compliance');
     }
 }

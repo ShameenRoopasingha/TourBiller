@@ -75,6 +75,7 @@ model BusinessProfile {
   vehicleSwapLogs  VehicleSwapLog[]
   auditLogs        AuditLog[]
   workstations     ActiveWorkstation[]
+  driverSettlements DriverSettlement[]
   subscription     Subscription?
 
   @@map("business_profile")
@@ -250,20 +251,25 @@ model User {
   createdAt        DateTime         @default(now())
   updatedAt DateTime @updatedAt
 
-  lastLat          Float?
-  lastLon          Float?
-  lastLocationAt   DateTime?
-  isLiveTracking   Boolean          @default(false)
+  lastLat           Float?
+  lastLon           Float?
+  lastLocationAt    DateTime?
+  isLiveTracking    Boolean          @default(false)
+  licenseNo         String?
+  licenseExpiry     DateTime?
+  expoPushToken     String?
+  expoPushUpdatedAt DateTime?
 
-  company          BusinessProfile  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  bookings         Booking[]
-  quotations       Quotation[]
-  vehicleExpenses  VehicleExpense[]
-  tripActivities   TripActivity[]
-  driverLocations  DriverLocation[]
+  company           BusinessProfile  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bookings          Booking[]
+  quotations        Quotation[]
+  vehicleExpenses   VehicleExpense[]
+  tripActivities    TripActivity[]
+  driverLocations   DriverLocation[]
   acknowledgedEmergencies Booking[] @relation("EmergencyAcknowledger")
-  vehicleSwaps     VehicleSwapLog[]
-  workstations     ActiveWorkstation[]
+  vehicleSwaps      VehicleSwapLog[]
+  workstations      ActiveWorkstation[]
+  driverSettlements DriverSettlement[] @relation("DriverSettlements")
 
   @@index([companyId])
   @@map("users")
@@ -356,6 +362,11 @@ model Booking {
   // Route Polyline snapshot (Section 1.5)
   routePolyline               Json?
 
+  // Shareable Guest Live Trip Link
+  guestTrackingTokenHash      String?         @unique
+  guestTrackingExpiresAt      DateTime?
+  guestTrackingEnabled        Boolean         @default(false)
+
   createdAt                   DateTime        @default(now())
   updatedAt                   DateTime        @updatedAt
 
@@ -366,6 +377,7 @@ model Booking {
   tripActivities              TripActivity[]
   driverLocations             DriverLocation[]
   swapLogs                    VehicleSwapLog[]
+  driverSettlements           DriverSettlement[]
 
   @@index([companyId])
   @@index([vehicleId])
@@ -593,4 +605,38 @@ model RateLimitBucket {
 
   @@index([resetAt])
   @@map("rate_limit_buckets")
+}
+
+model DriverSettlement {
+  id               String    @id @default(cuid())
+  companyId        String
+  driverId         String
+  bookingId        String?
+  periodStart      DateTime
+  periodEnd        DateTime
+  tripDays         Int       @default(1)
+  nightHalts       Int       @default(0)
+  dailyBattaRate   Float     @default(0)
+  nightHaltRate    Float     @default(0)
+  commissionAmount Float     @default(0)
+  extraAllowance   Float     @default(0)
+  advanceDeducted  Float     @default(0)
+  grossAmount      Float     @default(0)
+  netPayable       Float     @default(0)
+  status           String    @default("PENDING") // PENDING, PAID
+  paidAt           DateTime?
+  paymentMethod    String?   // CASH, BANK_TRANSFER
+  notes            String?
+  createdById      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  company BusinessProfile @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  driver  User            @relation("DriverSettlements", fields: [driverId], references: [id], onDelete: Cascade)
+  booking Booking?        @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, driverId])
+  @@index([companyId, status])
+  @@index([bookingId])
+  @@map("driver_settlements")
 }
