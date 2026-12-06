@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { timingSafeEqualStrings, isAllowedSourceIp } from '@/lib/security';
+import { enforceApiRateLimit } from '@/lib/api-rate-limit';
 import v8 from 'v8';
-import path from 'path';
-import fs from 'fs';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,8 +29,15 @@ function isDiagnosticAuthorized(request: Request): boolean {
 }
 
 export async function GET(request: Request) {
+    const rl = await enforceApiRateLimit(request, {
+        prefix: 'vigil-health-v1',
+        maxAttempts: 120,
+        windowMs: 60 * 1000,
+    });
+    if (rl.limited) return rl.response;
+
     const startTime = Date.now();
-    const isAuthorizedDiagnostic = isDiagnosticAuthorized(request);
+    const isAuthorizedDiagnostic = process.env.NODE_ENV !== 'production' && isDiagnosticAuthorized(request);
     const mem = process.memoryUsage();
     const heapStats = v8.getHeapStatistics();
     const heapUsedMb = Number((mem.heapUsed / (1024 * 1024)).toFixed(2));
@@ -41,30 +47,14 @@ export async function GET(request: Request) {
     const heapUsageRatio = heapStats.heap_size_limit > 0 ? mem.heapUsed / heapStats.heap_size_limit : 0;
     const isUnderMemoryPressure = heapUsageRatio > 0.85;
 
-    // Heap snapshots are disabled in production and gated strictly behind DIAGNOSTIC_SECRET in dev.
+    // Heap snapshots are permanently disabled on live deployments (ASVS 13.4.3).
     const url = new URL(request.url);
     const action = url.searchParams.get('action');
-
-    let heapSnapshotFile: string | null = null;
     if (action === 'snapshot') {
-        if (process.env.NODE_ENV === 'production' || !isAuthorizedDiagnostic) {
-            return NextResponse.json(
-                { status: 'forbidden', error: 'Diagnostic snapshots are disabled in production or require valid x-diagnostic-secret.' },
-                { status: 403 }
-            );
-        }
-        try {
-            const dumpDir = path.join(process.cwd(), 'diagnostics');
-            if (!fs.existsSync(dumpDir)) {
-                fs.mkdirSync(dumpDir, { recursive: true });
-            }
-            const filename = `heap-${Date.now()}.heapsnapshot`;
-            const fullPath = path.join(dumpDir, filename);
-            v8.writeHeapSnapshot(fullPath);
-            heapSnapshotFile = fullPath;
-        } catch (snapError) {
-            console.error('[Health] Failed to write heap snapshot:', snapError);
-        }
+        return NextResponse.json(
+            { status: 'forbidden', error: 'Diagnostic heap snapshots are disabled.' },
+            { status: 403, headers: { 'Cache-Control': 'no-store' } }
+        );
     }
 
     // High-concurrency debounced DB ping
@@ -124,7 +114,6 @@ export async function GET(request: Request) {
             pid: process.pid,
             nodeVersion: process.version,
         },
-        ...(heapSnapshotFile ? { heapSnapshotFile } : {}),
     };
 
     return NextResponse.json(payload, {

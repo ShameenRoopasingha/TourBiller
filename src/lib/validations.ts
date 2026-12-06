@@ -652,10 +652,10 @@ export type EmergencyVehicleSwapOptions = z.infer<typeof EmergencyVehicleSwapSch
 
 // User creation
 export const UserCreateSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  email: z.string().email('Valid email is required'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
-  role: z.enum(['ADMIN', 'DRIVER', 'STAFF', 'MODERATOR', 'SUPERADMIN', 'OWNER']).or(z.string()).default('DRIVER'),
+  name: z.string().min(1, 'Name is required').max(120),
+  email: z.string().trim().toLowerCase().email('Valid email is required').max(254),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(72, 'Password must not exceed 72 characters'),
+  role: z.enum(['ADMIN', 'DRIVER', 'STAFF', 'MODERATOR', 'OWNER']).default('DRIVER'),
   phone: z.string().trim().max(40).optional().or(z.literal('')),
   licenseNo: z.string().trim().max(80).optional().or(z.literal('')),
   licenseExpiry: z.string().trim().optional().or(z.literal('')),
@@ -672,18 +672,20 @@ export const UserComplianceSchema = z.object({
 
 export type UserComplianceInput = z.infer<typeof UserComplianceSchema>;
 
-// Profile update
+// Profile update (changing email requires currentPassword re-authentication per ASVS 7.5.1)
 export const ProfileUpdateSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  email: z.string().email('Valid email is required'),
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  email: z.string().trim().toLowerCase().email('Valid email is required').max(254),
+  currentPassword: z.string().optional(),
 });
 
 export type ProfileUpdateInput = z.infer<typeof ProfileUpdateSchema>;
 
 // Password change
 export const PasswordChangeSchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required'),
-  newPassword: z.string().min(6, 'New password must be at least 6 characters'),
+  currentPassword: z.string().min(1, 'Current password is required').max(72),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(72, 'New password must not exceed 72 characters'),
+  revokeOtherSessions: z.boolean().optional().default(true),
 });
 
 export type PasswordChangeInput = z.infer<typeof PasswordChangeSchema>;
@@ -699,7 +701,7 @@ export const PasswordResetConfirmSchema = z.object({
   token: z.string().optional(),
   email: z.string().email('Valid email is required').optional(),
   otpCode: z.string().min(4, 'OTP code is required').max(10).optional(),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(72, 'Password must not exceed 72 characters'),
 }).refine((data) => Boolean(data.token || (data.email && data.otpCode)), {
   message: 'Either reset token or email and 6-digit OTP code is required',
 });
@@ -760,7 +762,7 @@ export const CompanyImportSchema = z.object({
   entityType: z.enum(['customers', 'vehicles'], {
     message: 'Unsupported entity type. Must be customers or vehicles',
   }),
-  data: z.array(z.record(z.string(), z.any())).min(1, 'Data array must not be empty'),
+  data: z.array(z.record(z.string(), z.any())).min(1, 'Data array must not be empty').max(5000, 'Maximum 5,000 rows per import'),
 });
 
 export type CompanyImportInput = z.infer<typeof CompanyImportSchema>;

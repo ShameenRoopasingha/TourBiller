@@ -56,6 +56,7 @@ export async function reportCompanyVehicleUsage(companyId: string): Promise<void
         const origin = resolveBitgardOrigin();
         await fetch(`${origin}/api/bitgard/vehicle-usage`, {
             method: 'POST',
+            redirect: 'manual',
             headers: {
                 'Content-Type': 'application/json',
                 'x-bitgard-delivery-id': deliveryId,

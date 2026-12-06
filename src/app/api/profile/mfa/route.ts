@@ -14,17 +14,20 @@ import {
     generateTotpSecret,
     parseCookieValue,
     verifyMfaChallengeAgainstUser,
-    verifyTotpCode,
+    verifyTotpCodeWithStep,
 } from '@/lib/mfa';
-import { recordAuditLog } from '@/lib/audit';
+import { recordAuditLog, recordSecurityEvent } from '@/lib/audit';
+import { revokeAllUserSessions } from '@/lib/sessions';
 import { getClientIp, hashIpAddress } from '@/lib/security';
 
 const beginOrEnableSchema = z.discriminatedUnion('action', [
     z.object({
         action: z.literal('begin'),
+        currentPassword: z.string().min(1, 'Current password is required').max(200),
     }),
     z.object({
         action: z.literal('enable'),
+        currentPassword: z.string().min(1, 'Current password is required').max(200),
         code: z.string().trim().min(6).max(16),
     }),
     z.object({
@@ -122,6 +125,7 @@ export async function POST(req: Request) {
             mfaSecret: true,
             mfaPendingSecret: true,
             mfaBackupCodes: true,
+            lastTotpStep: true,
         },
     });
 
@@ -130,6 +134,23 @@ export async function POST(req: Request) {
     }
 
     if (parsed.data.action === 'begin') {
+        const passwordOk = await bcrypt.compare(parsed.data.currentPassword, user.password);
+        if (!passwordOk) {
+            await recordSecurityEvent({
+                event: 'MFA_SETUP_FAILED',
+                outcome: 'FAILURE',
+                severity: 'WARN',
+                companyId: user.companyId,
+                actorId: user.id,
+                actorRole: user.role,
+                resourceType: 'User',
+                resourceId: user.id,
+                ipAddress: getClientIp(req),
+                reason: 'incorrect_current_password',
+            });
+            return NextResponse.json({ success: false, error: 'Incorrect current password.' }, { status: 401 });
+        }
+
         const plainSecret = generateTotpSecret();
         const encryptedPending = encryptMfaSecret(plainSecret);
         const otpauthUri = buildOtpAuthUri({
@@ -160,6 +181,23 @@ export async function POST(req: Request) {
     }
 
     if (parsed.data.action === 'enable') {
+        const passwordOk = await bcrypt.compare(parsed.data.currentPassword, user.password);
+        if (!passwordOk) {
+            await recordSecurityEvent({
+                event: 'MFA_ENABLE_FAILED',
+                outcome: 'FAILURE',
+                severity: 'WARN',
+                companyId: user.companyId,
+                actorId: user.id,
+                actorRole: user.role,
+                resourceType: 'User',
+                resourceId: user.id,
+                ipAddress: getClientIp(req),
+                reason: 'incorrect_current_password',
+            });
+            return NextResponse.json({ success: false, error: 'Incorrect current password.' }, { status: 401 });
+        }
+
         if (!user.mfaPendingSecret) {
             return NextResponse.json(
                 { success: false, error: 'No pending authenticator setup found. Start setup first.' },
@@ -177,7 +215,20 @@ export async function POST(req: Request) {
             );
         }
 
-        if (!verifyTotpCode(plainSecret, parsed.data.code)) {
+        const totpResult = verifyTotpCodeWithStep(plainSecret, parsed.data.code);
+        if (!totpResult.valid) {
+            await recordSecurityEvent({
+                event: 'MFA_ENABLE_FAILED',
+                outcome: 'FAILURE',
+                severity: 'WARN',
+                companyId: user.companyId,
+                actorId: user.id,
+                actorRole: user.role,
+                resourceType: 'User',
+                resourceId: user.id,
+                ipAddress: getClientIp(req),
+                reason: 'invalid_totp_code',
+            });
             return NextResponse.json(
                 { success: false, error: 'Invalid 6-digit authenticator code. Please try again.' },
                 { status: 400 }
@@ -193,6 +244,7 @@ export async function POST(req: Request) {
                 mfaSecret: user.mfaPendingSecret,
                 mfaPendingSecret: null,
                 mfaBackupCodes: hashedCodes,
+                lastTotpStep: totpResult.matchedStep ?? null,
             },
         });
 
@@ -244,6 +296,18 @@ export async function POST(req: Request) {
     if (parsed.data.action === 'revoke_all_devices') {
         const passwordOk = await bcrypt.compare(parsed.data.currentPassword, user.password);
         if (!passwordOk) {
+            await recordSecurityEvent({
+                event: 'MFA_REVOKE_DEVICES_FAILED',
+                outcome: 'FAILURE',
+                severity: 'WARN',
+                companyId: user.companyId,
+                actorId: user.id,
+                actorRole: user.role,
+                resourceType: 'User',
+                resourceId: user.id,
+                ipAddress: getClientIp(req),
+                reason: 'incorrect_current_password',
+            });
             return NextResponse.json({ success: false, error: 'Incorrect current password.' }, { status: 401 });
         }
 
@@ -251,6 +315,7 @@ export async function POST(req: Request) {
             where: { id: user.id },
             data: { tokenVersion: { increment: 1 } },
         });
+        await revokeAllUserSessions(user.id);
 
         await recordAuditLog({
             companyId: user.companyId,
@@ -286,6 +351,18 @@ export async function POST(req: Request) {
 
     const passwordOk = await bcrypt.compare(parsed.data.currentPassword, user.password);
     if (!passwordOk) {
+        await recordSecurityEvent({
+            event: 'MFA_REGENERATE_FAILED',
+            outcome: 'FAILURE',
+            severity: 'WARN',
+            companyId: user.companyId,
+            actorId: user.id,
+            actorRole: user.role,
+            resourceType: 'User',
+            resourceId: user.id,
+            ipAddress: getClientIp(req),
+            reason: 'incorrect_current_password',
+        });
         return NextResponse.json({ success: false, error: 'Incorrect current password.' }, { status: 401 });
     }
 
@@ -293,8 +370,21 @@ export async function POST(req: Request) {
         encryptedSecret: user.mfaSecret,
         backupHashes: [],
         code: parsed.data.code,
+        lastTotpStep: user.lastTotpStep,
     });
     if (!mfaRes.valid) {
+        await recordSecurityEvent({
+            event: 'MFA_REGENERATE_FAILED',
+            outcome: 'FAILURE',
+            severity: 'WARN',
+            companyId: user.companyId,
+            actorId: user.id,
+            actorRole: user.role,
+            resourceType: 'User',
+            resourceId: user.id,
+            ipAddress: getClientIp(req),
+            reason: 'invalid_totp_code',
+        });
         return NextResponse.json(
             { success: false, error: 'Invalid 6-digit authenticator code.' },
             { status: 401 }
@@ -304,7 +394,10 @@ export async function POST(req: Request) {
     const { plainCodes, hashedCodes } = generateBackupCodes(8);
     await prisma.user.update({
         where: { id: user.id },
-        data: { mfaBackupCodes: hashedCodes },
+        data: {
+            mfaBackupCodes: hashedCodes,
+            ...(mfaRes.matchedTotpStep !== undefined ? { lastTotpStep: mfaRes.matchedTotpStep } : {}),
+        },
     });
 
     await recordAuditLog({
@@ -359,6 +452,7 @@ export async function DELETE(req: Request) {
             mfaEnabled: true,
             mfaSecret: true,
             mfaBackupCodes: true,
+            lastTotpStep: true,
         },
     });
 
@@ -368,6 +462,18 @@ export async function DELETE(req: Request) {
 
     const passwordOk = await bcrypt.compare(parsed.data.currentPassword, user.password);
     if (!passwordOk) {
+        await recordSecurityEvent({
+            event: 'MFA_DISABLE_FAILED',
+            outcome: 'FAILURE',
+            severity: 'WARN',
+            companyId: user.companyId,
+            actorId: user.id,
+            actorRole: user.role,
+            resourceType: 'User',
+            resourceId: user.id,
+            ipAddress: getClientIp(req),
+            reason: 'incorrect_current_password',
+        });
         return NextResponse.json({ success: false, error: 'Incorrect current password.' }, { status: 401 });
     }
 
@@ -376,8 +482,21 @@ export async function DELETE(req: Request) {
             encryptedSecret: user.mfaSecret,
             backupHashes: user.mfaBackupCodes || [],
             code: parsed.data.code,
+            lastTotpStep: user.lastTotpStep,
         });
         if (!mfaRes.valid) {
+            await recordSecurityEvent({
+                event: 'MFA_DISABLE_FAILED',
+                outcome: 'FAILURE',
+                severity: 'WARN',
+                companyId: user.companyId,
+                actorId: user.id,
+                actorRole: user.role,
+                resourceType: 'User',
+                resourceId: user.id,
+                ipAddress: getClientIp(req),
+                reason: 'invalid_mfa_code',
+            });
             return NextResponse.json(
                 { success: false, error: 'Invalid authenticator or backup code.' },
                 { status: 401 }
@@ -392,6 +511,7 @@ export async function DELETE(req: Request) {
             mfaSecret: null,
             mfaPendingSecret: null,
             mfaBackupCodes: [],
+            lastTotpStep: null,
         },
     });
 

@@ -1,14 +1,26 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth-guard';
+import { requireAdmin } from '@/lib/auth-guard';
 import { getCompanySubscriptionStatus } from '@/lib/subscription';
+import { enforceApiRateLimit } from '@/lib/api-rate-limit';
 
-export async function GET() {
+export async function GET(req: Request) {
     try {
-        const authCheck = await requireAuth();
+        const authCheck = await requireAdmin();
         if (!authCheck.authorized) {
-            return NextResponse.json({ success: false, error: authCheck.error }, { status: 401 });
+            return NextResponse.json(
+                { success: false, error: authCheck.error },
+                { status: authCheck.error === 'Unauthorized' ? 401 : 403 }
+            );
         }
+
+        const rl = await enforceApiRateLimit(req, {
+            prefix: 'vigil-dashboard-notifications',
+            identifier: `${authCheck.companyId}:${authCheck.userId}`,
+            maxAttempts: 60,
+            windowMs: 60 * 1000,
+        });
+        if (rl.limited) return rl.response;
 
         const now = new Date();
         const companyId = authCheck.companyId;

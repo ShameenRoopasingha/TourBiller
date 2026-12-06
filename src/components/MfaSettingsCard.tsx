@@ -22,7 +22,8 @@ export function MfaSettingsCard({
     const [mfaEnabled, setMfaEnabled] = useState(initialEnabled);
     const [backupCodesRemaining, setBackupCodesRemaining] = useState(initialBackupCodesRemaining);
 
-    const [setupStep, setSetupStep] = useState<'idle' | 'qr'>('idle');
+    const [setupStep, setSetupStep] = useState<'idle' | 'password' | 'qr'>('idle');
+    const [setupPassword, setSetupPassword] = useState('');
     const [qrDataUrl, setQrDataUrl] = useState('');
     const [manualSecret, setManualSecret] = useState('');
     const [verifyCode, setVerifyCode] = useState('');
@@ -69,13 +70,18 @@ export function MfaSettingsCard({
         }
     };
 
-    const startSetup = async () => {
+    const startSetup = async (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
+        if (!setupPassword) {
+            notify.error('Please enter your current password to begin 2FA setup.');
+            return;
+        }
         setBusy(true);
         try {
             const res = await fetch('/api/profile/mfa', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'begin' }),
+                body: JSON.stringify({ action: 'begin', currentPassword: setupPassword }),
             });
             const data = await res.json();
             if (!res.ok || !data.success) {
@@ -101,7 +107,11 @@ export function MfaSettingsCard({
             const res = await fetch('/api/profile/mfa', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'enable', code: verifyCode.trim() }),
+                body: JSON.stringify({
+                    action: 'enable',
+                    currentPassword: setupPassword,
+                    code: verifyCode.trim(),
+                }),
             });
             const data = await res.json();
             if (!res.ok || !data.success) {
@@ -110,6 +120,7 @@ export function MfaSettingsCard({
             }
             setMfaEnabled(true);
             setSetupStep('idle');
+            setSetupPassword('');
             setVerifyCode('');
             setPlainBackupCodes(data.backupCodes || []);
             setBackupCodesRemaining((data.backupCodes || []).length);
@@ -241,11 +252,50 @@ export function MfaSettingsCard({
                         <div className="text-sm text-muted-foreground">
                             Authenticator 2FA adds a required 6-digit verification step after password sign-in.
                         </div>
-                        <Button type="button" onClick={startSetup} disabled={busy}>
-                            {busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <KeyRound className="h-4 w-4 mr-2" />}
+                        <Button
+                            type="button"
+                            onClick={() => {
+                                setSetupPassword('');
+                                setSetupStep('password');
+                            }}
+                            disabled={busy}
+                        >
+                            <KeyRound className="h-4 w-4 mr-2" />
                             Set Up Authenticator App
                         </Button>
                     </div>
+                )}
+
+                {!mfaEnabled && setupStep === 'password' && (
+                    <form onSubmit={startSetup} className="space-y-3 rounded-lg border border-border p-4 bg-muted/20">
+                        <div className="text-sm font-semibold">Confirm current password to begin 2FA enrollment</div>
+                        <div className="flex flex-wrap gap-2 items-center">
+                            <PasswordInput
+                                id="mfa-setup-password"
+                                value={setupPassword}
+                                onChange={(e) => setSetupPassword(e.target.value)}
+                                placeholder="Enter current password"
+                                className="max-w-xs"
+                                required
+                                autoFocus
+                            />
+                            <Button type="submit" disabled={busy || !setupPassword}>
+                                {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                                Continue
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                onClick={() => {
+                                    setSetupPassword('');
+                                    setSetupStep('idle');
+                                }}
+                                disabled={busy}
+                            >
+                                Cancel
+                            </Button>
+                        </div>
+                    </form>
                 )}
 
                 {!mfaEnabled && setupStep === 'qr' && (
@@ -305,7 +355,7 @@ export function MfaSettingsCard({
                                 <span className="font-medium text-foreground">Authenticator protection active</span>
                                 <span className="block text-xs text-muted-foreground mt-0.5">
                                     Unused single-use backup codes remaining: <strong>{backupCodesRemaining}</strong>
-                                    {currentBrowserTrusted && ' • This browser is trusted (30-day bypass)'}
+                                    {currentBrowserTrusted && ' • This browser is trusted (7-day bypass)'}
                                 </span>
                             </div>
                             <div className="flex flex-wrap gap-2">

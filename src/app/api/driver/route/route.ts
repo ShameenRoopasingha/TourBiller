@@ -1,7 +1,27 @@
 import { NextResponse } from 'next/server';
-import { calculateRouteOSRM } from '@/lib/osrm-actions';
+import { z } from 'zod';
+import { calculateRouteOSRMCore } from '@/lib/osrm-core';
 import { authenticateBearerOrSession, getClientIp } from '@/lib/security';
 import { checkDistributedRateLimit } from '@/lib/rate-limit';
+
+const CoordSchema = z.object({
+  lat: z.number().finite().min(-90).max(90),
+  lon: z.number().finite().min(-180).max(180),
+});
+
+const WaypointSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  lat: z.number().finite().min(-90).max(90).optional(),
+  lon: z.number().finite().min(-180).max(180).optional(),
+});
+
+const DriverRouteRequestSchema = z.object({
+  origin: z.string().trim().min(1, 'Origin is required').max(200),
+  destination: z.string().trim().min(1, 'Destination is required').max(200),
+  originCoords: CoordSchema.optional().nullable(),
+  destCoords: CoordSchema.optional().nullable(),
+  waypoints: z.array(WaypointSchema).max(15).optional(),
+});
 
 // POST: High-speed server-side OSRM driving route calculator for Driver App
 // Avoids mobile carrier CGNAT / Cloudflare blocking on Dialog & Mobitel
@@ -21,24 +41,24 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
-    const { origin, destination, originCoords, destCoords, waypoints } = body;
-
-    if (!origin || !destination) {
+    const rawBody = await req.json().catch(() => null);
+    const parsed = DriverRouteRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: 'Origin and destination are required' },
+        { success: false, error: parsed.error.issues[0]?.message || 'Origin and destination are required' },
         { status: 400 }
       );
     }
+    const { origin, destination, originCoords, destCoords, waypoints } = parsed.data;
 
-    const routeResult = await calculateRouteOSRM(origin, destination, {
-      originCoords: originCoords?.lat && originCoords?.lon ? originCoords : undefined,
-      destCoords: destCoords?.lat && destCoords?.lon ? destCoords : undefined,
-      waypoints: Array.isArray(waypoints) ? waypoints : undefined,
+    const routeResult = await calculateRouteOSRMCore(origin, destination, {
+      originCoords: originCoords ?? undefined,
+      destCoords: destCoords ?? undefined,
+      waypoints: waypoints && waypoints.length > 0 ? waypoints : undefined,
     });
 
     if (!routeResult.success) {
-      return NextResponse.json({ success: false, error: routeResult.error }, { status: 500 });
+      return NextResponse.json({ success: false, error: routeResult.error }, { status: 422 });
     }
 
     // Direct baseline calculation if intermediate waypoints exist
@@ -46,7 +66,7 @@ export async function POST(req: Request) {
     let directCoordinates = routeResult.coordinates;
     if (waypoints && waypoints.length > 0 && originCoords && destCoords) {
       try {
-        const directRes = await calculateRouteOSRM(origin, destination, {
+        const directRes = await calculateRouteOSRMCore(origin, destination, {
           originCoords,
           destCoords,
         });
@@ -86,9 +106,8 @@ export async function POST(req: Request) {
     });
   } catch (error: unknown) {
     console.error('Server route calculation error:', error);
-    const message = error instanceof Error ? error.message : 'Internal route calculation error';
     return NextResponse.json(
-      { success: false, error: message },
+      { success: false, error: 'Internal route calculation error' },
       { status: 500 }
     );
   }

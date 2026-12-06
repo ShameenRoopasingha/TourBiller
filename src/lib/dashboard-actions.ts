@@ -1,15 +1,16 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/lib/auth-guard';
+import { requireAdmin } from '@/lib/auth-guard';
+import { formatActionError } from '@/lib/error-handler';
 import { unstable_noStore as noStore } from 'next/cache';
 
 export async function getDashboardStats() {
     noStore();
     try {
-        const authCheck = await requireAuth();
+        const authCheck = await requireAdmin();
         if (!authCheck.authorized) {
-            return { success: false, error: authCheck.error };
+            return { success: false as const, error: authCheck.error };
         }
         const companyId = authCheck.companyId;
 
@@ -71,7 +72,7 @@ export async function getDashboardStats() {
                     washInterval: true, lastWashMileage: true,
                     insuranceExpiry: true, revenueLicenseExpiry: true,
                 }
-            }).catch(() => []),
+            }),
             // 2. Ongoing bookings (unlimited, for both the UI and calculating occupied vehicles)
             prisma.booking.findMany({
                 where: ongoingBookingFilter,
@@ -80,22 +81,22 @@ export async function getDashboardStats() {
                     id: true, vehicleNo: true, customerName: true,
                     startDate: true, endDate: true, destination: true, status: true,
                 },
-            }).catch(() => []),
+            }),
             // 3. Yearly revenue
             prisma.bill.aggregate({
                 _sum: { totalAmount: true },
                 where: { companyId, createdAt: { gte: startOfYear, lte: endOfYear } }
-            }).catch(() => ({ _sum: { totalAmount: 0 } })),
+            }),
             // 4. Weekly revenue
             prisma.bill.aggregate({
                 _sum: { totalAmount: true },
                 where: { companyId, createdAt: { gte: startOfWeek, lte: endOfWeek } }
-            }).catch(() => ({ _sum: { totalAmount: 0 } })),
+            }),
             // 5. Today's revenue
             prisma.bill.aggregate({
                 _sum: { totalAmount: true },
                 where: { companyId, createdAt: { gte: startOfToday, lte: endOfToday } }
-            }).catch(() => ({ _sum: { totalAmount: 0 } })),
+            }),
             // 6. Recent bills
             prisma.bill.findMany({
                 where: { companyId },
@@ -105,7 +106,7 @@ export async function getDashboardStats() {
                     id: true, billNumber: true, customerName: true, vehicleNo: true,
                     totalAmount: true, createdAt: true, route: true, startDate: true, endDate: true, currency: true,
                 },
-            }).catch(() => []),
+            }),
             // 7. Relevant tours (for alerts)
             prisma.booking.findMany({
                 where: {
@@ -116,12 +117,12 @@ export async function getDashboardStats() {
                     ],
                 },
                 select: { id: true, vehicleNo: true, customerName: true, startDate: true, status: true },
-            }).catch(() => []),
+            }),
             // 8. Recent expenses
             prisma.vehicleExpense.findMany({
                 where: { companyId, createdAt: { gte: twoDaysAgo } },
                 select: { id: true, vehicleNo: true, amount: true, category: true }
-            }).catch(() => []),
+            }),
         ]);
 
         // In-memory calculations
@@ -173,7 +174,7 @@ export async function getDashboardStats() {
         console.log(`[Dashboard] All queries finished in ${Date.now() - startTime}ms (6 batches)`);
 
         return {
-            success: true,
+            success: true as const,
             data: {
                 totalVehicles,
                 occupiedVehicles,
@@ -189,6 +190,7 @@ export async function getDashboardStats() {
 
     } catch (error: unknown) {
         console.error('[Dashboard] Critical Error:', error);
-        return { success: false, error: error instanceof Error ? error.message : 'Failed to fetch dashboard stats' };
+        const formatted = formatActionError(error, 'Failed to fetch dashboard stats');
+        return { success: false as const, error: formatted.error || 'Failed to fetch dashboard stats' };
     }
 }

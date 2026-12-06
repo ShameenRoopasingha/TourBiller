@@ -51,6 +51,25 @@ export async function addVehicleExpense(data: VehicleExpenseFormData): Promise<A
 
             finalBookingId = activeBooking.id;
             finalDriverId = authCheck.userId;
+        } else {
+            if (finalBookingId) {
+                const ownedBooking = await prisma.booking.findFirst({
+                    where: { id: finalBookingId, companyId: authCheck.companyId },
+                    select: { id: true },
+                });
+                if (!ownedBooking) {
+                    return { success: false, error: 'Booking not found for this company.' };
+                }
+            }
+            if (finalDriverId) {
+                const ownedDriver = await prisma.user.findFirst({
+                    where: { id: finalDriverId, companyId: authCheck.companyId },
+                    select: { id: true },
+                });
+                if (!ownedDriver) {
+                    return { success: false, error: 'Driver not found for this company.' };
+                }
+            }
         }
 
         // Check if vehicle exists in company fleet
@@ -123,6 +142,7 @@ export async function getVehicleExpenses(vehicleNo?: string, bookingId?: string)
         const expenses = await prisma.vehicleExpense.findMany({
             where: {
                 companyId: authCheck.companyId,
+                ...(authCheck.role === 'DRIVER' ? { driverId: authCheck.userId } : {}),
                 ...(vehicleNo ? { vehicleNo } : {}),
                 ...(bookingId ? { bookingId } : {})
             },

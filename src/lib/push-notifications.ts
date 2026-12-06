@@ -27,6 +27,7 @@ export async function sendExpoPushNotification(params: {
     try {
         const res = await fetch(EXPO_PUSH_ENDPOINT, {
             method: 'POST',
+            redirect: 'manual',
             headers: {
                 Accept: 'application/json',
                 'Accept-Encoding': 'gzip, deflate',

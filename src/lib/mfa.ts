@@ -6,7 +6,7 @@ const BACKUP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TOTP_STEP_SECONDS = 30;
 const TOTP_DIGITS = 6;
 
-function getMfaEncryptionKey(): Buffer {
+function getMasterSecretMaterial(): string {
     const raw =
         process.env.MFA_ENCRYPTION_KEY?.trim() ||
         process.env.AUTH_SECRET?.trim() ||
@@ -18,13 +18,27 @@ function getMfaEncryptionKey(): Buffer {
                 'CRITICAL SECURITY ERROR: MFA_ENCRYPTION_KEY or AUTH_SECRET must be set in production.'
             );
         }
-        return crypto
-            .createHash('sha256')
-            .update('dev-only-vigil-mfa-encryption-key-change-me', 'utf8')
-            .digest();
+        return 'dev-only-vigil-mfa-encryption-key-change-me';
     }
 
-    return crypto.createHash('sha256').update(raw, 'utf8').digest();
+    return raw;
+}
+
+function getMfaEncryptionKey(): Buffer {
+    // Domain-separated HKDF-SHA256 derivation for MFA secret AES-256-GCM encryption (ASVS 11.1/11.2)
+    return Buffer.from(
+        crypto.hkdfSync(
+            'sha256',
+            Buffer.from(getMasterSecretMaterial(), 'utf8'),
+            Buffer.from('vigil-mfa-salt-v1', 'utf8'),
+            Buffer.from('vigil-mfa-aes-256-gcm', 'utf8'),
+            32
+        )
+    );
+}
+
+function getLegacyMfaEncryptionKey(): Buffer {
+    return crypto.createHash('sha256').update(getMasterSecretMaterial(), 'utf8').digest();
 }
 
 export function encodeBase32(buffer: Buffer): string {
@@ -91,35 +105,47 @@ export function generateTotpTokenForStep(secretBytes: Buffer, counter: number): 
     return String(binary % mod).padStart(TOTP_DIGITS, '0');
 }
 
-export function verifyTotpCode(
+export function verifyTotpCodeWithStep(
     base32Secret: string,
     rawCode: string,
     nowMs: number = Date.now(),
     windowSteps = 1
-): boolean {
+): { valid: boolean; matchedStep?: number } {
     const cleanCode = rawCode.replace(/\s+/g, '');
     if (!/^\d{6}$/.test(cleanCode)) {
-        return false;
+        return { valid: false };
     }
 
     let secretBytes: Buffer;
     try {
         secretBytes = decodeBase32(base32Secret);
     } catch {
-        return false;
+        return { valid: false };
     }
 
     const currentCounter = Math.floor(nowMs / 1000 / TOTP_STEP_SECONDS);
     let matched = false;
+    let matchedStep: number | undefined;
 
     for (let offset = -windowSteps; offset <= windowSteps; offset += 1) {
-        const expected = generateTotpTokenForStep(secretBytes, currentCounter + offset);
+        const candidateStep = currentCounter + offset;
+        const expected = generateTotpTokenForStep(secretBytes, candidateStep);
         if (timingSafeEqualStrings(cleanCode, expected)) {
             matched = true;
+            matchedStep = candidateStep;
         }
     }
 
-    return matched;
+    return matched ? { valid: true, matchedStep } : { valid: false };
+}
+
+export function verifyTotpCode(
+    base32Secret: string,
+    rawCode: string,
+    nowMs: number = Date.now(),
+    windowSteps = 1
+): boolean {
+    return verifyTotpCodeWithStep(base32Secret, rawCode, nowMs, windowSteps).valid;
 }
 
 export function buildOtpAuthUri(params: {
@@ -144,19 +170,19 @@ export function encryptMfaSecret(plainSecret: string): string {
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     const encrypted = Buffer.concat([cipher.update(plainSecret, 'utf8'), cipher.final()]);
     const tag = cipher.getAuthTag();
-    return `v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+    return `v2:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
 export function decryptMfaSecret(storedValue: string): string {
-    if (!storedValue.startsWith('v1:')) {
+    if (!storedValue.startsWith('v1:') && !storedValue.startsWith('v2:')) {
         throw new Error('Unsupported encrypted MFA secret format');
     }
     const parts = storedValue.split(':');
     if (parts.length !== 4) {
         throw new Error('Malformed encrypted MFA secret');
     }
-    const [, ivHex, tagHex, cipherHex] = parts;
-    const key = getMfaEncryptionKey();
+    const [version, ivHex, tagHex, cipherHex] = parts;
+    const key = version === 'v2' ? getMfaEncryptionKey() : getLegacyMfaEncryptionKey();
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
     decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
     const decrypted = Buffer.concat([
@@ -164,6 +190,26 @@ export function decryptMfaSecret(storedValue: string): string {
         decipher.final(),
     ]);
     return decrypted.toString('utf8');
+}
+
+export function hashBackupCode(rawNormalizedCode: string): string {
+    // ASVS 6.5.2: Lookup secrets < 112 bits entropy use approved KDF (scrypt) with >= 32-bit random salt
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(rawNormalizedCode, salt, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+    return `scrypt:${salt}:${derived}`;
+}
+
+function matchesBackupCodeHash(normalizedCode: string, storedHash: string): boolean {
+    if (storedHash.startsWith('scrypt:')) {
+        const parts = storedHash.split(':');
+        if (parts.length !== 3) return false;
+        const [, salt, expectedHex] = parts;
+        const derived = crypto.scryptSync(normalizedCode, salt, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+        return timingSafeEqualStrings(derived, expectedHex);
+    }
+    // Legacy SHA-256 hash fallback for pre-migration backup codes
+    const candidateHash = hashOpaqueToken(normalizedCode);
+    return timingSafeEqualStrings(storedHash, candidateHash);
 }
 
 export function normalizeBackupCode(rawCode: string): string {
@@ -184,7 +230,7 @@ export function generateBackupCodes(count = 8): {
         }
         const formatted = `${raw.slice(0, 4)}-${raw.slice(4)}`;
         plainCodes.push(formatted);
-        hashedCodes.push(hashOpaqueToken(raw));
+        hashedCodes.push(hashBackupCode(raw));
     }
 
     return { plainCodes, hashedCodes };
@@ -198,8 +244,7 @@ export function verifyAndConsumeBackupCode(
     if (normalized.length < 6) {
         return { matched: false, remainingHashes: storedHashes };
     }
-    const candidateHash = hashOpaqueToken(normalized);
-    const idx = storedHashes.findIndex((h) => timingSafeEqualStrings(h, candidateHash));
+    const idx = storedHashes.findIndex((h) => matchesBackupCodeHash(normalized, h));
     if (idx === -1) {
         return { matched: false, remainingHashes: storedHashes };
     }
@@ -207,15 +252,20 @@ export function verifyAndConsumeBackupCode(
     return { matched: true, remainingHashes };
 }
 
-export const TRUSTED_DEVICE_COOKIE_NAME = 'vigil_trusted_device';
-export const TRUSTED_DEVICE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days
+export const TRUSTED_DEVICE_COOKIE_NAME =
+    process.env.NODE_ENV === 'production' ? '__Host-vigil_trusted_device' : 'vigil_trusted_device';
+export const TRUSTED_DEVICE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60; // 7 days (tightened from 30 for ASVS L2)
 
 function getTrustedDeviceSigningKey(): Buffer {
-    return crypto
-        .createHash('sha256')
-        .update('vigil-trusted-device-v1:')
-        .update(getMfaEncryptionKey())
-        .digest();
+    return Buffer.from(
+        crypto.hkdfSync(
+            'sha256',
+            Buffer.from(getMasterSecretMaterial(), 'utf8'),
+            Buffer.from('vigil-trusted-device-salt-v1', 'utf8'),
+            Buffer.from('vigil-trusted-device-hmac-sha256', 'utf8'),
+            32
+        )
+    );
 }
 
 export function parseCookieValue(
@@ -315,8 +365,9 @@ export function verifyMfaChallengeAgainstUser(params: {
     encryptedSecret: string | null;
     backupHashes: string[];
     code: string;
+    lastTotpStep?: number | null;
 }):
-    | { valid: true; usedBackupCode: boolean; remainingHashes: string[] }
+    | { valid: true; usedBackupCode: boolean; remainingHashes: string[]; matchedTotpStep?: number }
     | { valid: false; usedBackupCode: false; remainingHashes: string[] } {
     const clean = params.code.trim();
     if (!clean) {
@@ -326,8 +377,18 @@ export function verifyMfaChallengeAgainstUser(params: {
     if (params.encryptedSecret && /^\d{6}$/.test(clean.replace(/\s+/g, ''))) {
         try {
             const secret = decryptMfaSecret(params.encryptedSecret);
-            if (verifyTotpCode(secret, clean)) {
-                return { valid: true, usedBackupCode: false, remainingHashes: params.backupHashes };
+            const totpRes = verifyTotpCodeWithStep(secret, clean);
+            if (totpRes.valid && totpRes.matchedStep !== undefined) {
+                // ASVS 6.5.1: Reject replay of already-used TOTP time step
+                if (typeof params.lastTotpStep === 'number' && totpRes.matchedStep <= params.lastTotpStep) {
+                    return { valid: false, usedBackupCode: false, remainingHashes: params.backupHashes };
+                }
+                return {
+                    valid: true,
+                    usedBackupCode: false,
+                    remainingHashes: params.backupHashes,
+                    matchedTotpStep: totpRes.matchedStep,
+                };
             }
         } catch {
             // Fall through to backup code check or failure

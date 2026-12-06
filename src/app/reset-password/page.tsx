@@ -289,11 +289,12 @@ function ResetPasswordContent() {
                                     <div className="space-y-1.5">
                                         <label className="text-xs font-bold text-slate-300 tracking-wide">New Password</label>
                                         <PasswordInput
-                                            placeholder="Enter at least 6 characters"
+                                            placeholder="Enter at least 8 characters"
                                             value={password}
                                             onChange={(e) => setPassword(e.target.value)}
                                             required
-                                            minLength={6}
+                                            minLength={8}
+                                            maxLength={72}
                                             className="h-10 bg-[#06070A]/85 border-white/10 text-slate-100 text-xs font-medium placeholder:text-slate-500 focus-visible:ring-primary shadow-inner"
                                             disabled={resetting}
                                         />
@@ -306,7 +307,8 @@ function ResetPasswordContent() {
                                             value={confirmPassword}
                                             onChange={(e) => setConfirmPassword(e.target.value)}
                                             required
-                                            minLength={6}
+                                            minLength={8}
+                                            maxLength={72}
                                             className="h-10 bg-[#06070A]/85 border-white/10 text-slate-100 text-xs font-medium placeholder:text-slate-500 focus-visible:ring-primary shadow-inner"
                                             disabled={resetting}
                                         />

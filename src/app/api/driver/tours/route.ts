@@ -35,16 +35,42 @@ export async function GET(req: Request) {
             }
         }
         
-        // Find assigned tours for this driver
+        const companyId = driverRecord?.companyId || authRes.companyId;
+        
+        // Find assigned tours for this driver (explicit field allowlist + companyId tenant scope)
         const [tours, driverUser] = await Promise.all([
             prisma.booking.findMany({
                 where: {
                     driverId: driverId,
+                    ...(companyId ? { companyId } : {}),
                     status: {
                         in: ['CONFIRMED', 'PENDING', 'ONGOING'] // Ongoing or upcoming
                     }
                 },
-                include: {
+                select: {
+                    id: true,
+                    companyId: true,
+                    customerName: true,
+                    pickupLocation: true,
+                    dropLocation: true,
+                    destination: true,
+                    startDate: true,
+                    endDate: true,
+                    status: true,
+                    vehicleNo: true,
+                    driverId: true,
+                    notes: true,
+                    isExternalVehicle: true,
+                    externalVehicleNo: true,
+                    supplierName: true,
+                    routePolyline: true,
+                    lastLat: true,
+                    lastLon: true,
+                    lastLocationAt: true,
+                    isEmergencyActive: true,
+                    emergencyAcknowledgedAt: true,
+                    createdAt: true,
+                    updatedAt: true,
                     tripActivities: {
                         orderBy: { timestamp: 'desc' },
                         take: 10,

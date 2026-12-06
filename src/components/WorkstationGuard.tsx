@@ -36,6 +36,14 @@ export function WorkstationGuard({
                     reason?: string;
                 };
                 if (!cancelled && res.status === 401 && data.reason === 'WORKSTATION_REVOKED') {
+                    try {
+                        sessionStorage.clear();
+                        const preservedTheme = localStorage.getItem('theme');
+                        localStorage.clear();
+                        if (preservedTheme) localStorage.setItem('theme', preservedTheme);
+                    } catch {
+                        // ignore storage errors
+                    }
                     await signOut({ callbackUrl: '/login?error=WorkstationRevoked' });
                 }
             } catch {

@@ -61,7 +61,17 @@ export function SignOutButton({ className, showLabel = false }: SignOutButtonPro
                 <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                        onClick={() => logoutUser()}
+                        onClick={() => {
+                            try {
+                                sessionStorage.clear();
+                                const preservedTheme = localStorage.getItem('theme');
+                                localStorage.clear();
+                                if (preservedTheme) localStorage.setItem('theme', preservedTheme);
+                            } catch {
+                                // ignore storage errors
+                            }
+                            void logoutUser();
+                        }}
                         className="bg-red-600 hover:bg-red-700 text-white cursor-pointer"
                     >
                         Sign out

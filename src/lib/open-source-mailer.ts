@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
+import { escapeHtml, stripHeaderCrLf } from '@/lib/crypto-utils';
 
 function getResendClient(): Resend | null {
   const apiKey = process.env.RESEND_API_KEY?.trim();
@@ -76,6 +77,9 @@ export function generateVerificationEmailHtml(options: {
 }): string {
   const { name = 'Team Member', otpCode, verifyLink } = options;
   const brandName = 'VIGIL Tour Management';
+  const safeName = escapeHtml(name);
+  const safeOtp = escapeHtml(otpCode);
+  const safeVerifyLink = escapeHtml(verifyLink);
 
   return `
 <!DOCTYPE html>
@@ -107,7 +111,7 @@ export function generateVerificationEmailHtml(options: {
           <tr>
             <td style="padding:32px 28px;">
               <p style="margin:0 0 16px 0;font-size:16px;font-weight:600;color:#0f172a;">
-                Hello ${name},
+                Hello ${safeName},
               </p>
               <p style="margin:0 0 24px 0;font-size:14px;color:#475569;">
                 Welcome to ${brandName}! Your account has been registered. To activate your full access, please use the 6-digit verification code below or click the verification button.
@@ -119,7 +123,7 @@ export function generateVerificationEmailHtml(options: {
                   Your 6-Digit Verification Code
                 </div>
                 <div style="font-size:32px;font-weight:800;letter-spacing:8px;color:#0284c7;font-family:monospace;">
-                  ${otpCode}
+                  ${safeOtp}
                 </div>
                 <div style="font-size:12px;color:#94a3b8;margin-top:8px;">
                   Code expires in 24 hours
@@ -128,7 +132,7 @@ export function generateVerificationEmailHtml(options: {
 
               <!-- Button Link -->
               <div style="text-align:center;margin-bottom:28px;">
-                <a href="${verifyLink}" style="display:inline-block;background-color:#0284c7;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:600;letter-spacing:0.5px;box-shadow:0 4px 6px -1px rgba(2,132,199,0.3);">
+                <a href="${safeVerifyLink}" style="display:inline-block;background-color:#0284c7;color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:600;letter-spacing:0.5px;box-shadow:0 4px 6px -1px rgba(2,132,199,0.3);">
                   Verify Email Address Directly &rarr;
                 </a>
               </div>
@@ -164,6 +168,9 @@ export function generatePasswordResetEmailHtml(options: {
 }): string {
   const { name = 'Valued User', resetLink, otpCode } = options;
   const brandName = 'VIGIL Tour Management';
+  const safeName = escapeHtml(name);
+  const safeResetLink = escapeHtml(resetLink);
+  const safeOtp = otpCode ? escapeHtml(otpCode) : undefined;
 
   return `
 <!DOCTYPE html>
@@ -195,44 +202,44 @@ export function generatePasswordResetEmailHtml(options: {
           <tr>
             <td style="padding:32px 28px;">
               <p style="margin:0 0 16px 0;font-size:16px;font-weight:600;color:#0f172a;">
-                Hello ${name},
+                Hello ${safeName},
               </p>
               <p style="margin:0 0 24px 0;font-size:14px;color:#475569;">
                 We received a request to reset your password for your ${brandName} account. You can use either the 6-digit OTP code below or click the direct reset button.
               </p>
 
-              ${otpCode ? `
+              ${safeOtp ? `
               <!-- OTP Highlight Box -->
               <div style="background-color:#f8fafc;border:2px dashed #0284c7;border-radius:12px;padding:20px;text-align:center;margin-bottom:28px;">
                 <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:#64748b;margin-bottom:8px;">
                   Your 6-Digit Password Reset OTP Code
                 </div>
                 <div style="font-size:34px;font-weight:800;letter-spacing:8px;color:#0284c7;font-family:monospace;">
-                  ${otpCode}
+                  ${safeOtp}
                 </div>
                 <div style="font-size:12px;color:#94a3b8;margin-top:8px;">
-                  Code valid for 15 minutes • Do not share this OTP with anyone
+                  Code valid for 10 minutes • Do not share this OTP with anyone
                 </div>
               </div>
               ` : ''}
 
               <!-- Button Link -->
               <div style="text-align:center;margin-bottom:28px;">
-                <a href="${resetLink}" style="display:inline-block;background-color:#0284c7;color:#ffffff;text-decoration:none;padding:14px 32px;border-radius:8px;font-size:15px;font-weight:600;letter-spacing:0.5px;box-shadow:0 4px 6px -1px rgba(2,132,199,0.3);">
+                <a href="${safeResetLink}" style="display:inline-block;background-color:#0284c7;color:#ffffff;text-decoration:none;padding:14px 32px;border-radius:8px;font-size:15px;font-weight:600;letter-spacing:0.5px;box-shadow:0 4px 6px -1px rgba(2,132,199,0.3);">
                   Reset Your Password Directly &rarr;
                 </a>
               </div>
 
               <!-- Expiration note -->
               <div style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;margin-bottom:24px;font-size:13px;color:#64748b;text-align:center;">
-                This link will automatically expire in <strong>1 hour</strong> for security reasons.
+                This link will automatically expire in <strong>10 minutes</strong> for security reasons.
               </div>
 
               <p style="margin:0 0 8px 0;font-size:12px;color:#94a3b8;">
                 If the button above does not work, copy and paste this URL into your browser:
               </p>
               <p style="margin:0 0 20px 0;font-size:11px;color:#0284c7;word-break:break-all;">
-                ${resetLink}
+                ${safeResetLink}
               </p>
 
               <p style="margin:0;font-size:12px;color:#94a3b8;border-top:1px solid #f1f5f9;padding-top:16px;">
@@ -274,8 +281,11 @@ export async function sendVerificationEmail(
     otpCode,
     verifyLink,
   });
-  const subject = `Verify your email address - Vigil Tour Management [Code: ${otpCode}]`;
-  const text = `Hello ${name || 'there'},\n\nYour 6-digit verification code is: ${otpCode}\n\nOr verify directly at: ${verifyLink}\n\nThis code expires in 24 hours.`;
+  const safeTo = stripHeaderCrLf(to, 160);
+  const safeOtpToken = stripHeaderCrLf(otpCode, 16);
+  const safePlainName = stripHeaderCrLf(name || 'there', 100);
+  const subject = stripHeaderCrLf(`Verify your email address - Vigil Tour Management [Code: ${safeOtpToken}]`, 200);
+  const text = `Hello ${safePlainName},\n\nYour 6-digit verification code is: ${safeOtpToken}\n\nOr verify directly at: ${verifyLink}\n\nThis code expires in 24 hours.`;
 
   if (!transporter) {
     const resend = getResendClient();
@@ -284,7 +294,7 @@ export async function sendVerificationEmail(
         const fromResend = process.env.EMAIL_FROM || 'VIGIL Tours <onboarding@resend.dev>';
         const { data, error } = await resend.emails.send({
           from: fromResend,
-          to,
+          to: safeTo,
           subject,
           text,
           html: htmlContent,
@@ -306,15 +316,11 @@ export async function sendVerificationEmail(
     }
     console.log('====================================================');
     console.log('[OPEN-SOURCE MAILER] SMTP NOT CONFIGURED (DEV FALLBACK)');
-    console.log(`[OPEN-SOURCE MAILER] Verification Email for: ${to} (${name || 'User'})`);
-    console.log(`[OPEN-SOURCE MAILER] 6-Digit OTP Code: >> ${otpCode} <<`);
-    console.log(`[OPEN-SOURCE MAILER] Direct Verification Link: ${verifyLink}`);
+    console.log(`[OPEN-SOURCE MAILER] Verification Email prepared for: ${safeTo}`);
     console.log('====================================================');
     return {
       success: true,
       isDevFallback: true,
-      verifyLink,
-      otpCode,
     };
   }
 
@@ -323,7 +329,7 @@ export async function sendVerificationEmail(
 
     const info = await transporter.sendMail({
       from: fromAddress,
-      to,
+      to: safeTo,
       subject,
       text,
       html: htmlContent,
@@ -335,10 +341,9 @@ export async function sendVerificationEmail(
     };
   } catch (error: unknown) {
     console.error('[OPEN-SOURCE MAILER] Failed to dispatch verification email:', error);
-    const message = error instanceof Error ? error.message : 'Failed to send verification email via SMTP.';
     return {
       success: false,
-      error: message,
+      error: 'Failed to send verification email via SMTP.',
     };
   }
 }
@@ -361,13 +366,19 @@ export async function sendPasswordResetEmail(options: {
     otpCode,
   });
 
-  const subject = otpCode
-    ? `Reset your password - Vigil Tour Management [OTP: ${otpCode}]`
-    : `Set up your Vigil workspace password - Vigil Tour Management`;
+  const safeTo = stripHeaderCrLf(to, 160);
+  const safeOtpToken = otpCode ? stripHeaderCrLf(otpCode, 16) : undefined;
+  const safePlainName = stripHeaderCrLf(name || 'there', 100);
+  const subject = stripHeaderCrLf(
+    safeOtpToken
+      ? `Reset your password - Vigil Tour Management [OTP: ${safeOtpToken}]`
+      : `Set up your Vigil workspace password - Vigil Tour Management`,
+    200
+  );
 
-  const textContent = otpCode
-    ? `Hello ${name || 'there'},\n\nYour 6-digit password reset OTP is: ${otpCode}\n\nAlternatively, reset your password using the link below:\n\n${resetLink}\n\nThis OTP and link expire in 15-60 minutes.`
-    : `Hello ${name || 'there'},\n\nUse the link below to set your Vigil workspace password and sign in:\n\n${resetLink}\n\nThis link expires in 1 hour.`;
+  const textContent = safeOtpToken
+    ? `Hello ${safePlainName},\n\nYour 6-digit password reset OTP is: ${safeOtpToken}\n\nAlternatively, reset your password using the link below:\n\n${resetLink}\n\nThis OTP and link expire in 10 minutes.`
+    : `Hello ${safePlainName},\n\nUse the link below to set your Vigil workspace password and sign in:\n\n${resetLink}\n\nThis link expires in 10 minutes.`;
 
   if (!transporter) {
     const resend = getResendClient();
@@ -376,7 +387,7 @@ export async function sendPasswordResetEmail(options: {
         const fromResend = process.env.EMAIL_FROM || 'VIGIL Tours <onboarding@resend.dev>';
         const { data, error } = await resend.emails.send({
           from: fromResend,
-          to,
+          to: safeTo,
           subject,
           text: textContent,
           html: htmlContent,
@@ -398,15 +409,11 @@ export async function sendPasswordResetEmail(options: {
     }
     console.log('====================================================');
     console.log('[OPEN-SOURCE MAILER] SMTP NOT CONFIGURED (DEV FALLBACK)');
-    console.log(`[OPEN-SOURCE MAILER] Password Reset Email for: ${to} (${name || 'User'})`);
-    if (otpCode) console.log(`[OPEN-SOURCE MAILER] 6-Digit Reset OTP: >> ${otpCode} <<`);
-    console.log(`[OPEN-SOURCE MAILER] Direct Reset Link: ${resetLink}`);
+    console.log(`[OPEN-SOURCE MAILER] Password Reset Email prepared for: ${safeTo}`);
     console.log('====================================================');
     return {
       success: true,
       isDevFallback: true,
-      resetLink,
-      otpCode,
     };
   }
 
@@ -415,7 +422,7 @@ export async function sendPasswordResetEmail(options: {
 
     const info = await transporter.sendMail({
       from: fromAddress,
-      to,
+      to: safeTo,
       subject,
       text: textContent,
       html: htmlContent,
@@ -427,10 +434,9 @@ export async function sendPasswordResetEmail(options: {
     };
   } catch (error: unknown) {
     console.error('[OPEN-SOURCE MAILER] Failed to dispatch password reset email:', error);
-    const message = error instanceof Error ? error.message : 'Failed to send password reset email via SMTP.';
     return {
       success: false,
-      error: message,
+      error: 'Failed to send password reset email via SMTP.',
     };
   }
 }

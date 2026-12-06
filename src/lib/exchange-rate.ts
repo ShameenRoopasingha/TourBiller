@@ -8,11 +8,18 @@ const MAX_RATES_CACHE = 25;
 const currencyRatesCache = new Map<string, CachedRates>();
 const CACHE_DURATION_MS = 60 * 60 * 1000; // 1 hour
 
+const CURRENCY_CODE_REGEX = /^[A-Z]{3}$/;
+
+function sanitizeCurrencyCode(raw: string, fallback = 'USD'): string {
+    const clean = raw.toUpperCase().trim();
+    return CURRENCY_CODE_REGEX.test(clean) ? clean : fallback;
+}
+
 /**
  * Fetch latest exchange rates from Open Exchange Rates API (free, reliable, no key needed)
  */
 export async function getLiveRates(baseCurrency = 'USD'): Promise<Record<string, number>> {
-    const base = baseCurrency.toUpperCase().trim();
+    const base = sanitizeCurrencyCode(baseCurrency, 'USD');
     const now = Date.now();
 
     const cached = currencyRatesCache.get(base);
@@ -21,7 +28,9 @@ export async function getLiveRates(baseCurrency = 'USD'): Promise<Record<string,
     }
 
     try {
-        const res = await fetch(`https://open.er-api.com/v6/latest/${base}`, {
+        const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, {
+            redirect: 'manual',
+            signal: AbortSignal.timeout(5000),
             next: { revalidate: 3600 }, // Next.js fetch cache for 1 hour
         });
 

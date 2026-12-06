@@ -1,6 +1,7 @@
 import { auth } from '@/lib/auth';
 import { NextResponse } from 'next/server';
 import { buildCspHeader } from '@/lib/csp';
+import { isAdminOrOwnerRole } from '@/lib/security';
 
 // Routes that drivers are NOT allowed to access
 const ADMIN_ONLY_ROUTES = [
@@ -29,6 +30,7 @@ const ADMIN_ONLY_ROUTES = [
     '/api/bills',
     '/api/company',
     '/api/vehicle-expenses',
+    '/api/dashboard',
 ];
 
 function forwardWithCsp(req: Request, requestHeaders: Headers, cspHeader: string): NextResponse {
@@ -36,12 +38,41 @@ function forwardWithCsp(req: Request, requestHeaders: Headers, cspHeader: string
         request: { headers: requestHeaders },
     });
     res.headers.set('Content-Security-Policy', cspHeader);
+    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     return res;
 }
 
 export default auth((req) => {
     const { pathname } = req.nextUrl;
-    const nonce = btoa(crypto.randomUUID());
+
+    // ASVS 4.1.1 / XST defense: reject HTTP TRACE method
+    if (req.method === 'TRACE') {
+        return new NextResponse(null, {
+            status: 405,
+            headers: {
+                Allow: 'GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS',
+                'Cache-Control': 'no-store',
+            },
+        });
+    }
+
+    // ASVS 13.4: block debug & example routes in production
+    if (
+        process.env.NODE_ENV === 'production' &&
+        (pathname.startsWith('/sentry-example') ||
+            pathname.startsWith('/api/sentry-example') ||
+            pathname === '/debug-tour-schedules' ||
+            pathname.startsWith('/debug-tour-schedules/'))
+    ) {
+        return NextResponse.json(
+            { error: 'Not found' },
+            { status: 404, headers: { 'Cache-Control': 'no-store' } }
+        );
+    }
+
+    const nonceBytes = new Uint8Array(16);
+    crypto.getRandomValues(nonceBytes);
+    const nonce = btoa(String.fromCharCode(...nonceBytes));
     const cspHeader = buildCspHeader(nonce);
     const requestHeaders = new Headers(req.headers);
     requestHeaders.set('x-nonce', nonce);
@@ -78,22 +109,33 @@ export default auth((req) => {
         if (pathname.startsWith('/api/')) {
             const unauthJson = NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
             unauthJson.headers.set('Content-Security-Policy', cspHeader);
+            unauthJson.headers.set('Cache-Control', 'no-store');
             return unauthJson;
         }
-        const loginUrl = new URL('/login', req.url);
+        const safeCallbackUrl =
+            pathname.startsWith('/') && !pathname.startsWith('//') && !pathname.includes('://')
+                ? pathname
+                : '/';
+        const appOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim();
+        const baseForRedirect =
+            appOrigin && (appOrigin.startsWith('https://') || appOrigin.startsWith('http://'))
+                ? appOrigin
+                : req.url;
+        const loginUrl = new URL('/login', baseForRedirect);
         if (req.headers.get('x-forwarded-proto') === 'https') {
             loginUrl.protocol = 'https:';
         }
-        loginUrl.searchParams.set('callbackUrl', pathname);
+        loginUrl.searchParams.set('callbackUrl', safeCallbackUrl);
         const redirectRes = NextResponse.redirect(loginUrl);
         redirectRes.headers.set('Content-Security-Policy', cspHeader);
+        redirectRes.headers.set('Cache-Control', 'no-store');
         return redirectRes;
     }
 
     const role = sessionUser.role;
 
-    // If driver tries to access admin-only routes, reject or redirect to dashboard
-    if (role === 'DRIVER') {
+    // Default-deny non-admin/non-owner roles from admin-only routes
+    if (!isAdminOrOwnerRole(role)) {
         const isAdminRoute = ADMIN_ONLY_ROUTES.some(
             (route) => pathname === route || pathname.startsWith(`${route}/`)
         );
@@ -109,10 +151,12 @@ export default auth((req) => {
                     { status: 403 }
                 );
                 forbiddenJson.headers.set('Content-Security-Policy', cspHeader);
+                forbiddenJson.headers.set('Cache-Control', 'no-store');
                 return forbiddenJson;
             }
             const homeRedirect = NextResponse.redirect(new URL('/', req.url));
             homeRedirect.headers.set('Content-Security-Policy', cspHeader);
+            homeRedirect.headers.set('Cache-Control', 'no-store');
             return homeRedirect;
         }
     }

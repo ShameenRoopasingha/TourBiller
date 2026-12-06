@@ -13,7 +13,7 @@ export function buildCspHeader(
         "connect-src 'self' https: ws: wss:",
         "object-src 'none'",
         "frame-ancestors 'self'",
-        "base-uri 'self'",
+        "base-uri 'none'",
         "form-action 'self'",
         ...(isProd ? ['upgrade-insecure-requests'] : []),
     ].join('; ');

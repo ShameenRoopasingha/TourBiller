@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { authenticateBearerOrSession } from '@/lib/security';
 import { checkTierFeature } from '@/lib/subscription';
+import { enforceApiRateLimit } from '@/lib/api-rate-limit';
 
 export async function GET(req: Request) {
     try {
@@ -12,6 +13,14 @@ export async function GET(req: Request) {
                 { status: authUser.status }
             );
         }
+
+        const rl = await enforceApiRateLimit(req, {
+            prefix: 'vigil-fleet-live-locations',
+            identifier: `${authUser.companyId}:${authUser.userId}`,
+            maxAttempts: 120,
+            windowMs: 60 * 1000,
+        });
+        if (rl.limited) return rl.response;
 
         const companyId = authUser.companyId;
         const radarCheck = await checkTierFeature(companyId, 'liveGpsRadar');

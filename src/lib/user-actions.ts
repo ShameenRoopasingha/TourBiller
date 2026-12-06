@@ -12,6 +12,8 @@ import { sendVerificationEmail, sendPasswordResetEmail } from '@/lib/open-source
 import { checkUserCreationQuota } from '@/lib/subscription';
 import { hashOpaqueToken } from '@/lib/crypto-utils';
 import { recordAuditLog } from '@/lib/audit';
+import { checkDistributedRateLimit } from '@/lib/rate-limit';
+import { validatePasswordAgainstPolicy } from '@/lib/password-policy';
 
 /**
  * Check driver availability for a given date range.
@@ -192,6 +194,14 @@ export async function createUser(formData: FormData): Promise<ActionResult<strin
         }
 
         const { name, email, password, role, phone, licenseNo, licenseExpiry } = parsed.data;
+
+        const pwPolicy = await validatePasswordAgainstPolicy(password, {
+            email,
+            name,
+        });
+        if (!pwPolicy.valid) {
+            return { success: false, error: pwPolicy.error || 'Password does not meet security policy' };
+        }
         const parsedLicenseExpiry =
             licenseExpiry && !Number.isNaN(Date.parse(licenseExpiry)) ? new Date(licenseExpiry) : null;
 
@@ -212,7 +222,7 @@ export async function createUser(formData: FormData): Promise<ActionResult<strin
             return { success: false, error: emailCheck.error || 'Invalid email address' };
         }
 
-        const hashedPassword = await bcrypt.hash(password, 10);
+        const hashedPassword = await bcrypt.hash(password, 12);
 
         const user = await prisma.user.create({
             data: {
@@ -362,6 +372,10 @@ export async function verifyUserEmail(email: string, tokenOrOtp: string): Promis
         }
 
         const cleanEmail = email.trim().toLowerCase();
+        const rl = await checkDistributedRateLimit(`verify-email:${cleanEmail}`, 10, 15 * 60 * 1000);
+        if (rl.limited) {
+            return { success: false, error: 'Too many verification attempts. Please wait a few minutes.' };
+        }
         const hashedCode = hashOpaqueToken(tokenOrOtp);
 
         const record = await prisma.emailVerificationToken.findFirst({
@@ -410,6 +424,11 @@ export async function resendVerificationEmail(userId: string): Promise<ActionRes
             return { success: false, error: authCheck.error };
         }
         const { companyId } = authCheck;
+
+        const rl = await checkDistributedRateLimit(`resend-verification:${companyId}:${userId}`, 5, 15 * 60 * 1000);
+        if (rl.limited) {
+            return { success: false, error: 'Too many verification emails requested. Please wait a few minutes.' };
+        }
 
         const user = await prisma.user.findFirst({
             where: { id: userId, companyId },
@@ -463,6 +482,11 @@ export async function adminGenerateResetLink(userId: string): Promise<ActionResu
             return { success: false, error: authCheck.error };
         }
         const { companyId } = authCheck;
+
+        const rl = await checkDistributedRateLimit(`admin-reset-link:${companyId}:${userId}`, 10, 15 * 60 * 1000);
+        if (rl.limited) {
+            return { success: false, error: 'Too many reset links generated. Please wait a few minutes.' };
+        }
 
         const user = await prisma.user.findFirst({
             where: { id: userId, companyId },
@@ -527,7 +551,7 @@ export async function updateUserCompliance(
         if (!authCheck.authorized) {
             return { success: false, error: authCheck.error };
         }
-        const parsed = UserComplianceSchema.safeParse({ userId, ...rawInput });
+        const parsed = UserComplianceSchema.safeParse({ ...rawInput, userId });
         if (!parsed.success) {
             return { success: false, error: parsed.error.issues[0]?.message || 'Invalid compliance details' };
         }

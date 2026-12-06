@@ -202,8 +202,8 @@ export async function POST(req: Request) {
       getLiveExchangeRate: tool({
         description: 'Get live real-time forex exchange rates (USD to LKR, EUR to LKR, GBP to LKR) or convert prices for international tourists.',
         inputSchema: z.object({
-          fromCurrency: z.string().trim().min(3).max(5).default('USD').describe('The source currency code (e.g. USD, EUR, GBP, LKR)'),
-          toCurrency: z.string().trim().min(3).max(5).default('LKR').describe('The target currency code (e.g. LKR, USD, EUR)'),
+          fromCurrency: z.string().trim().regex(/^[A-Za-z]{3}$/, 'Invalid ISO 4217 currency code').default('USD').describe('The source currency code (e.g. USD, EUR, GBP, LKR)'),
+          toCurrency: z.string().trim().regex(/^[A-Za-z]{3}$/, 'Invalid ISO 4217 currency code').default('LKR').describe('The target currency code (e.g. LKR, USD, EUR)'),
           amount: z.number().finite().nonnegative().optional().describe('Optional amount to convert directly')
         }),
         execute: async ({ fromCurrency, toCurrency, amount }) => {
@@ -326,17 +326,49 @@ export async function POST(req: Request) {
             return { success: false, error: 'Invalid start date format. Use YYYY-MM-DD.' };
           }
 
-          const booking = await prisma.booking.create({
-            data: {
-              companyId,
-              customerName,
-              vehicleNo: vehicleNo.toUpperCase(),
-              startDate: parsedDate,
-              destination,
-              notes,
-              status: 'CONFIRMED'
+          const normalizedVehicle = vehicleNo.trim().toUpperCase();
+          const dayStart = new Date(parsedDate);
+          dayStart.setHours(0, 0, 0, 0);
+          const dayEnd = new Date(parsedDate);
+          dayEnd.setHours(23, 59, 59, 999);
+
+          const booking = await prisma.$transaction(async (tx) => {
+            if (normalizedVehicle !== 'TBD') {
+              const conflict = await tx.booking.findFirst({
+                where: {
+                  companyId,
+                  vehicleNo: normalizedVehicle,
+                  status: { in: ['CONFIRMED', 'ONGOING', 'OVERDUE'] },
+                  startDate: { lte: dayEnd },
+                  OR: [{ endDate: null, startDate: { gte: dayStart } }, { endDate: { gte: dayStart } }],
+                },
+                select: { id: true, customerName: true },
+              });
+              if (conflict) {
+                throw new Error(`Conflict:${conflict.customerName}`);
+              }
             }
+            return tx.booking.create({
+              data: {
+                companyId,
+                customerName,
+                vehicleNo: normalizedVehicle,
+                startDate: parsedDate,
+                destination,
+                notes,
+                status: 'CONFIRMED'
+              }
+            });
+          }).catch((err: unknown) => {
+            if (err instanceof Error && err.message.startsWith('Conflict:')) {
+              return { __conflict: err.message.slice('Conflict:'.length) } as const;
+            }
+            throw err;
           });
+
+          if ('__conflict' in booking) {
+            return { success: false, error: `Vehicle ${normalizedVehicle} is already booked on that date for ${booking.__conflict}.` };
+          }
           return { success: true, bookingId: booking.id, message: `Booking for ${customerName} to ${destination} successfully saved in the database!` };
         }
       }),

@@ -188,9 +188,12 @@ export async function createTourSchedule(
         if (errorCode === 'P2002') {
             try {
                 const authCheck = await requireAdmin();
+                if (!authCheck.authorized) {
+                    return { success: false, error: authCheck.error };
+                }
                 const fallbackExisting = await prisma.tourSchedule.findFirst({
                     where: {
-                        companyId: authCheck.authorized ? authCheck.companyId : undefined,
+                        companyId: authCheck.companyId,
                         name: data?.name,
                     },
                     select: { id: true, name: true }

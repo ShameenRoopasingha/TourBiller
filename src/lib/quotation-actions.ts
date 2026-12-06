@@ -1,11 +1,13 @@
 'use server';
 
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { QuotationSchema, type ActionResult, type QuotationWithSchedule } from '@/lib/validations';
 import { revalidateFor } from '@/lib/revalidation';
 import { requireAdmin, requireAuth } from '@/lib/auth-guard';
 import { checkVehicleAvailability } from '@/lib/vehicle-actions';
 import { checkDriverAvailability } from '@/lib/user-actions';
+import { assertVehicleAndDriverAvailableTx } from '@/lib/availability-tx';
 import { formatActionError } from '@/lib/error-handler';
 import { formatAppDate } from '@/lib/date-utils';
 import { recordAuditLog } from '@/lib/audit';
@@ -62,6 +64,19 @@ export async function generateQuotation(
                 where: { id: validated.tourScheduleId, companyId: authCheck.companyId },
                 include: { items: true },
             });
+            if (!schedule) {
+                return { success: false, error: 'Tour schedule not found for this company.' };
+            }
+        }
+
+        if (validated.driverId) {
+            const ownedDriver = await prisma.user.findFirst({
+                where: { id: validated.driverId, companyId: authCheck.companyId },
+                select: { id: true },
+            });
+            if (!ownedDriver) {
+                return { success: false, error: 'Driver not found for this company.' };
+            }
         }
 
         // Check vehicle availability if both vehicle and dates are provided
@@ -147,43 +162,57 @@ export async function generateQuotation(
             if (fleetVehicle) vehicleId = fleetVehicle.id;
         }
 
-        const quotation = await prisma.quotation.create({
-            data: {
-                companyId: authCheck.companyId,
-                vehicleId,
-                tourScheduleId: validated.tourScheduleId || null,
-                customerName: validated.customerName,
-                customerEmail: validated.customerEmail || null,
-                customerPhone: validated.customerPhone || null,
-                vehicleNo: validated.vehicleNo || null,
-                numberOfPersons: validated.numberOfPersons || 1,
-                startDate: validated.startDate || null,
-                endDate: validated.endDate || null,
-                pickupLocation: validated.pickupLocation || null,
-                dropLocation: validated.dropLocation || null,
-                hireRatePerDay: validated.hireRatePerDay || 0,
-                kmPerDay: validated.kmPerDay || 0,
-                excessKmRate: validated.excessKmRate || 0,
-                extraHourRate: validated.extraHourRate || 0,
-                totalDistance: finalDistance,
-                transportCost,
-                accommodationTotal: itemTotals.accommodation,
-                mealsTotal: itemTotals.meals,
-                activitiesTotal: itemTotals.activities,
-                otherCostsTotal: itemTotals.other,
-                markup: validated.markup || 0,
-                discount: validated.discount || 0,
-                driverCostPerDay: validated.driverCostPerDay || 0,
-                advanceAmount: validated.advanceAmount || 0,
-                excludedItems: validated.excludedItems || null,
-                totalAmount: Math.max(0, totalAmount),
-                notes: validated.notes || null,
-                validUntil: validated.validUntil || null,
-                status: 'DRAFT',
-                driverId: validated.driverId || null,
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            } as any,
-        });
+        const quotation = await prisma.$transaction(
+            async (tx) => {
+                if (validated.startDate && validated.endDate && (validated.vehicleNo || validated.driverId)) {
+                    await assertVehicleAndDriverAvailableTx(tx, {
+                        companyId: authCheck.companyId,
+                        vehicleNo: validated.vehicleNo,
+                        driverId: validated.driverId,
+                        startDate: validated.startDate,
+                        endDate: validated.endDate,
+                    });
+                }
+                return tx.quotation.create({
+                    data: {
+                        companyId: authCheck.companyId,
+                        vehicleId,
+                        tourScheduleId: validated.tourScheduleId || null,
+                        customerName: validated.customerName,
+                        customerEmail: validated.customerEmail || null,
+                        customerPhone: validated.customerPhone || null,
+                        vehicleNo: validated.vehicleNo || null,
+                        numberOfPersons: validated.numberOfPersons || 1,
+                        startDate: validated.startDate || null,
+                        endDate: validated.endDate || null,
+                        pickupLocation: validated.pickupLocation || null,
+                        dropLocation: validated.dropLocation || null,
+                        hireRatePerDay: validated.hireRatePerDay || 0,
+                        kmPerDay: validated.kmPerDay || 0,
+                        excessKmRate: validated.excessKmRate || 0,
+                        extraHourRate: validated.extraHourRate || 0,
+                        totalDistance: finalDistance,
+                        transportCost,
+                        accommodationTotal: itemTotals.accommodation,
+                        mealsTotal: itemTotals.meals,
+                        activitiesTotal: itemTotals.activities,
+                        otherCostsTotal: itemTotals.other,
+                        markup: validated.markup || 0,
+                        discount: validated.discount || 0,
+                        driverCostPerDay: validated.driverCostPerDay || 0,
+                        advanceAmount: validated.advanceAmount || 0,
+                        excludedItems: validated.excludedItems || null,
+                        totalAmount: Math.max(0, totalAmount),
+                        notes: validated.notes || null,
+                        validUntil: validated.validUntil || null,
+                        status: 'DRAFT',
+                        driverId: validated.driverId || null,
+                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    } as any,
+                });
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
 
         revalidateFor('quotation');
         return { success: true, data: quotation.id };
@@ -362,6 +391,19 @@ export async function updateQuotation(
                 where: { id: tourScheduleId, companyId: authCheck.companyId },
                 include: { items: true },
             });
+            if (!schedule) {
+                return { success: false, error: 'Tour schedule not found for this company.' };
+            }
+        }
+
+        if (validated.driverId) {
+            const ownedDriver = await prisma.user.findFirst({
+                where: { id: validated.driverId, companyId: authCheck.companyId },
+                select: { id: true },
+            });
+            if (!ownedDriver) {
+                return { success: false, error: 'Driver not found for this company.' };
+            }
         }
 
         // Calculate totals
@@ -417,22 +459,37 @@ export async function updateQuotation(
             if (fleetVehicle) vehicleId = fleetVehicle.id;
         }
 
-        const _res = await prisma.quotation.updateMany({
-            where: { id, companyId: authCheck.companyId },
-            data: {
-                ...validated,
-                vehicleId,
-                tourScheduleId,
-                driverId: validated.driverId || null,
-                totalDistance: finalDistance,
-                transportCost,
-                accommodationTotal: itemTotals.accommodation,
-                mealsTotal: itemTotals.meals,
-                activitiesTotal: itemTotals.activities,
-                otherCostsTotal: itemTotals.other,
-                totalAmount,
+        const _res = await prisma.$transaction(
+            async (tx) => {
+                if (validated.startDate && validated.endDate && (validated.vehicleNo || validated.driverId)) {
+                    await assertVehicleAndDriverAvailableTx(tx, {
+                        companyId: authCheck.companyId,
+                        vehicleNo: validated.vehicleNo,
+                        driverId: validated.driverId,
+                        startDate: validated.startDate,
+                        endDate: validated.endDate,
+                        excludeQuotationId: id,
+                    });
+                }
+                return tx.quotation.updateMany({
+                    where: { id, companyId: authCheck.companyId },
+                    data: {
+                        ...validated,
+                        vehicleId,
+                        tourScheduleId,
+                        driverId: validated.driverId || null,
+                        totalDistance: finalDistance,
+                        transportCost,
+                        accommodationTotal: itemTotals.accommodation,
+                        mealsTotal: itemTotals.meals,
+                        activitiesTotal: itemTotals.activities,
+                        otherCostsTotal: itemTotals.other,
+                        totalAmount,
+                    },
+                });
             },
-        });
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
         if (_res.count === 0) return { success: false, error: 'Record not found or unauthorized' };
 
         revalidateFor('quotation');
@@ -501,10 +558,31 @@ export async function updateQuotationStatus(
             }
         }
 
-        const _res = await prisma.quotation.updateMany({
-            where: { id, companyId: authCheck.companyId },
-            data: { status },
-        });
+        const _res = await prisma.$transaction(
+            async (tx) => {
+                if (status === 'ACCEPTED') {
+                    const currentQ = await tx.quotation.findFirst({
+                        where: { id, companyId: authCheck.companyId },
+                        select: { vehicleNo: true, startDate: true, endDate: true, driverId: true },
+                    });
+                    if (currentQ?.startDate && currentQ?.endDate && (currentQ.vehicleNo || currentQ.driverId)) {
+                        await assertVehicleAndDriverAvailableTx(tx, {
+                            companyId: authCheck.companyId,
+                            vehicleNo: currentQ.vehicleNo,
+                            driverId: currentQ.driverId,
+                            startDate: currentQ.startDate,
+                            endDate: currentQ.endDate,
+                            excludeQuotationId: id,
+                        });
+                    }
+                }
+                return tx.quotation.updateMany({
+                    where: { id, companyId: authCheck.companyId },
+                    data: { status },
+                });
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
         if (_res.count === 0) return { success: false, error: 'Record not found or unauthorized' };
 
         revalidateFor('quotation');
@@ -602,6 +680,16 @@ export async function convertQuotationToBooking(
             ? (assignedDriverId || null)
             : (quotation.driverId || null);
 
+        if (effectiveDriverId) {
+            const ownedDriver = await prisma.user.findFirst({
+                where: { id: effectiveDriverId, companyId: authCheck.companyId },
+                select: { id: true },
+            });
+            if (!ownedDriver) {
+                throw new Error('Assigned driver does not belong to this company');
+            }
+        }
+
         let tourScheduleName = '';
         if (quotation.tourScheduleId) {
             const tourSchedule = await prisma.tourSchedule.findFirst({
@@ -648,87 +736,99 @@ export async function convertQuotationToBooking(
             }
         }
 
-        const newBookingId = await prisma.$transaction(async (tx) => {
-            const currentQuotation = await tx.quotation.findFirst({
-                where: { id: quotationId, companyId: authCheck.companyId },
-            });
-            if (!currentQuotation) {
-                throw new Error('Quotation not found');
-            }
-
-            const existingBooking = await tx.booking.findFirst({
-                where: {
-                    companyId: authCheck.companyId,
-                    notes: { contains: conversionMarker },
-                },
-                select: { id: true },
-            });
-            if (existingBooking) {
-                await tx.quotation.updateMany({
+        const newBookingId = await prisma.$transaction(
+            async (tx) => {
+                const currentQuotation = await tx.quotation.findFirst({
                     where: { id: quotationId, companyId: authCheck.companyId },
-                    data: { status: 'CONVERTED' },
                 });
-                throw new Error('This quotation has already been converted to a booking.');
-            }
+                if (!currentQuotation) {
+                    throw new Error('Quotation not found');
+                }
 
-            if (
-                currentQuotation.status !== 'ACCEPTED' ||
-                currentQuotation.vehicleNo !== quotation.vehicleNo ||
-                currentQuotation.startDate?.getTime() !== quotation.startDate?.getTime() ||
-                currentQuotation.endDate?.getTime() !== quotation.endDate?.getTime()
-            ) {
-                throw new Error('Quotation changed while converting. Refresh and try again.');
-            }
+                const existingBooking = await tx.booking.findFirst({
+                    where: {
+                        companyId: authCheck.companyId,
+                        notes: { contains: conversionMarker },
+                    },
+                    select: { id: true },
+                });
+                if (existingBooking) {
+                    await tx.quotation.updateMany({
+                        where: { id: quotationId, companyId: authCheck.companyId },
+                        data: { status: 'CONVERTED' },
+                    });
+                    throw new Error('This quotation has already been converted to a booking.');
+                }
 
-            let destination = 'Various locations (Tour)';
-            const q = currentQuotation as Record<string, unknown>;
-            if (q.pickupLocation || q.dropLocation) {
-                destination = `${(q.pickupLocation as string) || 'Not specified'} to ${(q.dropLocation as string) || 'Not specified'}`;
-            }
+                if (
+                    currentQuotation.status !== 'ACCEPTED' ||
+                    currentQuotation.vehicleNo !== quotation.vehicleNo ||
+                    currentQuotation.startDate?.getTime() !== quotation.startDate?.getTime() ||
+                    currentQuotation.endDate?.getTime() !== quotation.endDate?.getTime()
+                ) {
+                    throw new Error('Quotation changed while converting. Refresh and try again.');
+                }
 
-            const finalDriverId = assignedDriverId !== undefined
-                ? (assignedDriverId || null)
-                : (currentQuotation.driverId || null);
+                let destination = 'Various locations (Tour)';
+                const q = currentQuotation as Record<string, unknown>;
+                if (q.pickupLocation || q.dropLocation) {
+                    destination = `${(q.pickupLocation as string) || 'Not specified'} to ${(q.dropLocation as string) || 'Not specified'}`;
+                }
 
-            const booking = await tx.booking.create({
-                data: {
+                const finalDriverId = assignedDriverId !== undefined
+                    ? (assignedDriverId || null)
+                    : (currentQuotation.driverId || null);
+
+                await assertVehicleAndDriverAvailableTx(tx, {
                     companyId: currentQuotation.companyId,
-                    vehicleNo: currentQuotation.vehicleNo!,
-                    customerName: currentQuotation.customerName,
+                    vehicleNo: currentQuotation.vehicleNo,
+                    driverId: finalDriverId,
                     startDate: currentQuotation.startDate!,
-                    endDate: q.endDate as Date | null,
-                    destination,
-                    pickupLocation: currentQuotation.pickupLocation || null,
-                    dropLocation: currentQuotation.dropLocation || null,
-                    notes: `${tourScheduleName ? `Tour schedule: ${tourScheduleName}\n` : ''}${conversionMarker} ${currentQuotation.notes || ''}`.trim(),
-                    advanceAmount: currentQuotation.advanceAmount,
-                    driverId: finalDriverId,
-                    status: 'CONFIRMED',
-                },
-            });
+                    endDate: (q.endDate as Date | null) || currentQuotation.startDate!,
+                    excludeQuotationId: quotationId,
+                });
 
-            await tx.quotation.updateMany({
-                where: { id: quotationId, companyId: authCheck.companyId },
-                data: {
-                    status: 'CONVERTED',
-                    driverId: finalDriverId,
-                },
-            });
-
-            if (finalDriverId) {
-                await tx.tripActivity.create({
+                const booking = await tx.booking.create({
                     data: {
                         companyId: currentQuotation.companyId,
-                        bookingId: booking.id,
+                        vehicleNo: currentQuotation.vehicleNo!,
+                        customerName: currentQuotation.customerName,
+                        startDate: currentQuotation.startDate!,
+                        endDate: q.endDate as Date | null,
+                        destination,
+                        pickupLocation: currentQuotation.pickupLocation || null,
+                        dropLocation: currentQuotation.dropLocation || null,
+                        notes: `${tourScheduleName ? `Tour schedule: ${tourScheduleName}\n` : ''}${conversionMarker} ${currentQuotation.notes || ''}`.trim(),
+                        advanceAmount: currentQuotation.advanceAmount,
                         driverId: finalDriverId,
-                        type: 'NOTE',
-                        note: `Tour assigned to driver from Quotation #${currentQuotation.quotationNumber}.`,
+                        status: 'CONFIRMED',
                     },
                 });
-            }
 
-            return booking.id;
-        });
+                await tx.quotation.updateMany({
+                    where: { id: quotationId, companyId: authCheck.companyId },
+                    data: {
+                        status: 'CONVERTED',
+                        driverId: finalDriverId,
+                    },
+                });
+
+                if (finalDriverId) {
+                    await tx.tripActivity.create({
+                        data: {
+                            companyId: currentQuotation.companyId,
+                            bookingId: booking.id,
+                            driverId: finalDriverId,
+                            type: 'NOTE',
+                            note: `Tour assigned to driver from Quotation #${currentQuotation.quotationNumber}.`,
+                        },
+                    });
+                }
+
+                return booking.id;
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
 
         revalidateFor('booking');
         revalidateFor('quotation');

@@ -38,9 +38,36 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
             }
         }
 
-        const booking = await prisma.booking.findUnique({
-            where: { id: bookingId },
-            include: {
+        const booking = await prisma.booking.findFirst({
+            where: {
+                id: bookingId,
+                driverId,
+                ...(authRes.companyId ? { companyId: authRes.companyId } : {}),
+            },
+            select: {
+                id: true,
+                companyId: true,
+                customerName: true,
+                pickupLocation: true,
+                dropLocation: true,
+                destination: true,
+                startDate: true,
+                endDate: true,
+                status: true,
+                vehicleNo: true,
+                driverId: true,
+                notes: true,
+                isExternalVehicle: true,
+                externalVehicleNo: true,
+                supplierName: true,
+                routePolyline: true,
+                lastLat: true,
+                lastLon: true,
+                lastLocationAt: true,
+                isEmergencyActive: true,
+                emergencyAcknowledgedAt: true,
+                createdAt: true,
+                updatedAt: true,
                 company: {
                     select: {
                         id: true,
@@ -66,7 +93,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
             }
         });
 
-        if (!booking || booking.driverId !== driverId) {
+        if (!booking) {
             return NextResponse.json({ success: false, error: 'Tour not found or unauthorized' }, { status: 404 });
         }
 
@@ -234,8 +261,22 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         }
         const { action, note, meterReading, reason, location, changeType, extraKm, agreedByCustomer, pickupLocation, dropLocation, destination: destParam, stops, routePolyline } = parsed.data;
 
-        const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
-        if (!booking || booking.driverId !== driverId) {
+        const booking = await prisma.booking.findFirst({
+            where: { id: bookingId, companyId, driverId },
+            select: {
+                id: true,
+                companyId: true,
+                driverId: true,
+                vehicleNo: true,
+                customerName: true,
+                pickupLocation: true,
+                dropLocation: true,
+                destination: true,
+                status: true,
+                notes: true,
+            },
+        });
+        if (!booking) {
             return NextResponse.json({ success: false, error: 'Tour not found or unauthorized' }, { status: 404 });
         }
 
@@ -263,9 +304,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         }
 
         if (action === 'END_TRIP') {
-            // 1. Fetch raw telemetry coordinates for this booking
+            // 1. Fetch raw telemetry coordinates for this booking (tenant-scoped)
             const locations = await prisma.driverLocation.findMany({
-                where: { bookingId },
+                where: { bookingId, companyId },
                 orderBy: { timestamp: 'asc' },
                 select: {
                     lat: true,
@@ -474,6 +515,22 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
                 prisma.booking.update({
                     where: { id: bookingId },
                     data: updateData,
+                    select: {
+                        id: true,
+                        companyId: true,
+                        customerName: true,
+                        pickupLocation: true,
+                        dropLocation: true,
+                        destination: true,
+                        startDate: true,
+                        endDate: true,
+                        status: true,
+                        vehicleNo: true,
+                        driverId: true,
+                        notes: true,
+                        routePolyline: true,
+                        updatedAt: true,
+                    },
                 }),
                 prisma.tripActivity.create({
                     data: {

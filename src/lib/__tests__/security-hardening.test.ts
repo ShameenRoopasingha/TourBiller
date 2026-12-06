@@ -63,6 +63,7 @@ import { sendPasswordResetEmail } from '@/lib/open-source-mailer';
 import { streamText } from 'ai';
 import { getJwtSecret } from '@/lib/jwt';
 import { _clearRateLimitStore } from '@/lib/rate-limit';
+import { signDriverAccessToken } from '@/lib/jwt';
 import {
     timingSafeEqualStrings,
     verifyBitgardSyncSignature,
@@ -210,18 +211,20 @@ describe('BitgardWeb <-> Vigil Security & Subscription Mitigations', () => {
                 companyId: 'comp-1',
                 role: 'DRIVER',
             });
-            const driverToken = jwt.sign(
-                { id: 'drv-1', companyId: 'comp-1', role: 'DRIVER' },
-                getJwtSecret(),
-                { expiresIn: '1h' }
-            );
+            const driverToken = signDriverAccessToken({
+                id: 'drv-1',
+                companyId: 'comp-1',
+                role: 'DRIVER',
+                tokenVersion: 0,
+                sessionId: 'sess-drv-1',
+            });
 
             const req = new Request('http://localhost/api/test', {
                 headers: { authorization: `Bearer ${driverToken}` },
             });
 
             const driverOk = await authenticateBearerOrSession(req, ['DRIVER', 'ADMIN']);
-            expect(driverOk).toEqual({
+            expect(driverOk).toMatchObject({
                 authenticated: true,
                 userId: 'drv-1',
                 companyId: 'comp-1',
@@ -1224,7 +1227,7 @@ describe('BitgardWeb <-> Vigil Security & Subscription Mitigations', () => {
             );
 
             const encrypted = encryptMfaSecret(secret);
-            expect(encrypted.startsWith('v1:')).toBe(true);
+            expect(encrypted.startsWith('v2:')).toBe(true);
             expect(encrypted).not.toContain(secret);
             expect(decryptMfaSecret(encrypted)).toBe(secret);
 

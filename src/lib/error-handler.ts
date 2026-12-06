@@ -2,6 +2,19 @@ import { Prisma } from '@prisma/client';
 import { ZodError } from 'zod';
 import { NextResponse } from 'next/server';
 import { type ActionResult } from '@/lib/validations';
+import { sanitizeLogString } from '@/lib/audit';
+
+/**
+ * Explicit safe error class whose message is safe to display to end users in production (ASVS 16.5.1).
+ */
+export class SafeUserError extends Error {
+  readonly statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.name = 'SafeUserError';
+    this.statusCode = statusCode;
+  }
+}
 
 /**
  * Extracts a user-friendly, sanitized error message from any error type
@@ -77,22 +90,16 @@ export function formatErrorMessage(error: unknown, fallbackMessage: string = 'An
     return 'Invalid data format provided for database operation.';
   }
 
-  // 4. Standard JavaScript Error
+  // 4. Explicit safe domain errors (safe for consumer display)
+  if (error instanceof SafeUserError) {
+    return error.message || fallbackMessage;
+  }
+
+  // 5. Standard JavaScript Error — never expose raw internal errors in production (ASVS 16.5.1)
   if (error instanceof Error) {
     const msg = error.message;
 
-    // Filter out internal stack traces, connection strings or raw SQL leaks
-    if (
-      msg.includes('prisma.') ||
-      msg.includes('postgresql://') ||
-      msg.includes('postgres://') ||
-      msg.includes('at Object.') ||
-      msg.includes('Invocation:')
-    ) {
-      return fallbackMessage;
-    }
-
-    // Check if the message is already a raw JSON string from Zod .parse()
+    // Check if the message is from Zod .parse()
     if (msg.startsWith('[\n  {\n') || (msg.startsWith('[{"') && msg.includes('"message"'))) {
       try {
         const parsed = JSON.parse(msg);
@@ -104,11 +111,25 @@ export function formatErrorMessage(error: unknown, fallbackMessage: string = 'An
       }
     }
 
+    if (process.env.NODE_ENV === 'production') {
+      return fallbackMessage;
+    }
+
+    // Filter out internal stack traces, connection strings or raw SQL leaks even in non-production
+    if (
+      msg.includes('prisma.') ||
+      msg.includes('postgresql://') ||
+      msg.includes('postgres://') ||
+      msg.includes('at Object.') ||
+      msg.includes('Invocation:')
+    ) {
+      return fallbackMessage;
+    }
+
     return msg || fallbackMessage;
   }
 
-  // 5. String or primitives
-  if (typeof error === 'string') {
+  if (typeof error === 'string' && process.env.NODE_ENV !== 'production') {
     return error;
   }
 
@@ -117,13 +138,15 @@ export function formatErrorMessage(error: unknown, fallbackMessage: string = 'An
 
 /**
  * Standard Server Action error sanitizer.
- * Logs full technical details to console.error and returns user-safe ActionResult.
+ * Logs sanitized diagnostic message and returns user-safe ActionResult.
  */
 export function formatActionError<T = never>(
   error: unknown,
   fallbackMessage: string = 'Operation failed. Please try again.'
 ): ActionResult<T> {
-  console.error('[Server Action Error]:', error);
+  const errSummary =
+    error instanceof Error ? `${error.name}: ${sanitizeLogString(error.message)}` : sanitizeLogString(String(error));
+  console.error('[Server Action Error]:', errSummary);
   const friendlyError = formatErrorMessage(error, fallbackMessage);
   return {
     success: false,
@@ -140,7 +163,16 @@ export function formatApiErrorResponse(
   fallbackMessage: string = 'Internal server error',
   defaultStatus: number = 400
 ): NextResponse {
-  console.error('[API Route Error]:', error);
+  const errSummary =
+    error instanceof Error ? `${error.name}: ${sanitizeLogString(error.message)}` : sanitizeLogString(String(error));
+  console.error('[API Route Error]:', errSummary);
+
+  if (error instanceof SafeUserError) {
+    return NextResponse.json(
+      { success: false, error: error.message },
+      { status: error.statusCode }
+    );
+  }
 
   if (error instanceof ZodError) {
     return NextResponse.json(

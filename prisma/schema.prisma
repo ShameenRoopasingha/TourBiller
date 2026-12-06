@@ -76,6 +76,7 @@ model BusinessProfile {
   auditLogs        AuditLog[]
   workstations     ActiveWorkstation[]
   driverSettlements DriverSettlement[]
+  sessions         UserSession[]
   subscription     Subscription?
 
   @@map("business_profile")
@@ -248,6 +249,7 @@ model User {
   mfaSecret        String?
   mfaPendingSecret String?
   mfaBackupCodes   String[]         @default([])
+  lastTotpStep     Int?
   createdAt        DateTime         @default(now())
   updatedAt DateTime @updatedAt
 
@@ -270,9 +272,31 @@ model User {
   vehicleSwaps      VehicleSwapLog[]
   workstations      ActiveWorkstation[]
   driverSettlements DriverSettlement[] @relation("DriverSettlements")
+  sessions          UserSession[]
 
   @@index([companyId])
   @@map("users")
+}
+
+model UserSession {
+  id           String    @id @default(cuid())
+  companyId    String
+  userId       String
+  tokenId      String    @unique
+  clientType   String    @default("WEB") // WEB | MOBILE
+  deviceLabel  String?
+  ipHash       String?
+  lastActiveAt DateTime  @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  company BusinessProfile @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([companyId, revokedAt])
+  @@map("user_sessions")
 }
 
 model ActiveWorkstation {

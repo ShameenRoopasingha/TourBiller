@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { isAdminOrOwnerRole } from '@/lib/crypto-utils';
+import { enforceApiRateLimit } from '@/lib/api-rate-limit';
+
+const HeartbeatSchema = z.object({
+    deviceId: z.string().trim().min(1).max(128).optional(),
+});
 
 export async function POST(request: Request) {
     try {
@@ -18,8 +24,17 @@ export async function POST(request: Request) {
             return NextResponse.json({ active: true });
         }
 
-        const body = (await request.json().catch(() => ({}))) as { deviceId?: string };
-        const deviceId = (sessionUser.deviceId || body.deviceId || '').trim();
+        const rl = await enforceApiRateLimit(request, {
+            prefix: 'vigil-workstation-heartbeat',
+            identifier: sessionUser.id,
+            maxAttempts: 120,
+            windowMs: 60 * 1000,
+        });
+        if (rl.limited) return rl.response;
+
+        const rawBody = await request.json().catch(() => ({}));
+        const parsed = HeartbeatSchema.safeParse(rawBody);
+        const deviceId = (sessionUser.deviceId || (parsed.success ? parsed.data.deviceId : '') || '').trim();
 
         if (!deviceId) {
             return NextResponse.json({ active: true });

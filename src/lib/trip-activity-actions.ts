@@ -30,18 +30,33 @@ export async function logTripActivity(
             return { success: false, error: 'Unauthorized' };
         }
 
-        // Verify the booking belongs to this driver (can be upcoming CONFIRMED or active ONGOING)
+        // Verify the booking belongs to the caller's tenant and (for drivers) is actively assigned to them
         const booking = await prisma.booking.findFirst({
             where: {
                 id: bookingId,
                 companyId: authCheck.companyId,
-                driverId: authCheck.userId,
-                status: { in: ['CONFIRMED', 'ONGOING'] },
+                ...(isAdminOrOwnerRole(authCheck.role)
+                    ? {}
+                    : {
+                          driverId: authCheck.userId,
+                          status: { in: ['CONFIRMED', 'ONGOING'] },
+                      }),
             },
+            select: { id: true },
         });
 
-        if (!booking && !isAdminOrOwnerRole(authCheck.role)) {
+        if (!booking) {
             return { success: false, error: 'Booking not found or not assigned to you.' };
+        }
+
+        if (expenseId) {
+            const ownedExpense = await prisma.vehicleExpense.findFirst({
+                where: { id: expenseId, companyId: authCheck.companyId },
+                select: { id: true },
+            });
+            if (!ownedExpense) {
+                return { success: false, error: 'Referenced expense not found.' };
+            }
         }
 
         const activity = await prisma.tripActivity.create({

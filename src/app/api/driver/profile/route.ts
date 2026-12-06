@@ -1,18 +1,32 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { getJwtSecret } from '@/lib/jwt';
+import { signDriverAccessToken } from '@/lib/jwt';
+import { validatePasswordAgainstPolicy } from '@/lib/password-policy';
+import { createUserSession, revokeAllUserSessions } from '@/lib/sessions';
+import { recordSecurityEvent } from '@/lib/audit';
 import { checkDistributedRateLimit } from '@/lib/rate-limit';
 import { authenticateBearerOrSession, getClientIp } from '@/lib/security';
 import { z } from 'zod';
 
 const DriverProfileUpdateSchema = z.object({
-    name: z.string().trim().min(1, 'Name cannot be empty').optional(),
-    avatarUrl: z.string().optional().nullable(),
-    email: z.string().email('Invalid email address format').optional().or(z.literal('')),
-    currentPassword: z.string().optional(),
-    newPassword: z.string().min(6, 'New password must be at least 6 characters long').optional(),
+    name: z.string().trim().min(1, 'Name cannot be empty').max(120, 'Name must not exceed 120 characters').optional(),
+    avatarUrl: z
+        .string()
+        .trim()
+        .max(500, 'Avatar URL is too long')
+        .refine((val) => val === '' || val.startsWith('https://') || val.startsWith('/'), {
+            message: 'Avatar URL must be an HTTPS URL or relative path',
+        })
+        .optional()
+        .nullable(),
+    email: z.string().trim().toLowerCase().email('Invalid email address format').max(160).optional().or(z.literal('')),
+    currentPassword: z.string().max(200).optional(),
+    newPassword: z
+        .string()
+        .min(8, 'New password must be at least 8 characters long')
+        .max(72, 'New password must not exceed 72 characters')
+        .optional(),
 });
 
 // GET: Fetch current driver's profile information
@@ -110,9 +124,42 @@ export async function PUT(req: Request) {
             updateData.avatarUrl = avatarUrl;
         }
 
-        // 3. Email update validation
         const normalizedEmail = email?.trim().toLowerCase();
-        if (normalizedEmail && normalizedEmail !== driver.email.toLowerCase()) {
+        const isEmailChanging = Boolean(normalizedEmail && normalizedEmail !== driver.email.toLowerCase());
+        const isPasswordChanging = Boolean(newPassword);
+
+        // Require current password re-authentication for any credential change (ASVS 7.5.1)
+        if (isEmailChanging || isPasswordChanging) {
+            if (!currentPassword) {
+                return NextResponse.json(
+                    { success: false, error: 'Current password is required to change email or password' },
+                    { status: 400 }
+                );
+            }
+
+            const isPasswordValid = await bcrypt.compare(currentPassword, driver.password);
+            if (!isPasswordValid) {
+                await recordSecurityEvent({
+                    event: 'DRIVER_PROFILE_REAUTH_FAILED',
+                    outcome: 'FAILURE',
+                    severity: 'WARN',
+                    companyId: driver.companyId,
+                    actorId: driver.id,
+                    actorRole: driver.role,
+                    resourceType: 'User',
+                    resourceId: driver.id,
+                    ipAddress: ip,
+                    reason: 'incorrect_current_password',
+                });
+                return NextResponse.json(
+                    { success: false, error: 'The current password you entered is incorrect' },
+                    { status: 400 }
+                );
+            }
+        }
+
+        // 3. Email update validation
+        if (isEmailChanging && normalizedEmail) {
             const existingEmailUser = await prisma.user.findUnique({
                 where: { email: normalizedEmail },
             });
@@ -125,26 +172,32 @@ export async function PUT(req: Request) {
             }
 
             updateData.email = normalizedEmail;
+            updateData.tokenVersion = { increment: 1 };
         }
 
-        // 4. Password change validation
+        // 4. Password change validation (ASVS 6.1/6.2)
         if (newPassword) {
-            if (!currentPassword) {
+            const policy = await validatePasswordAgainstPolicy(newPassword, {
+                email: driver.email,
+                name: driver.name,
+                companyName: driver.company?.companyName,
+            });
+            if (!policy.valid) {
                 return NextResponse.json(
-                    { success: false, error: 'Current password is required to change your password' },
+                    { success: false, error: policy.error || 'Password does not meet security policy' },
                     { status: 400 }
                 );
             }
 
-            const isPasswordValid = await bcrypt.compare(currentPassword, driver.password);
-            if (!isPasswordValid) {
+            const sameAsCurrent = await bcrypt.compare(newPassword, driver.password);
+            if (sameAsCurrent) {
                 return NextResponse.json(
-                    { success: false, error: 'The current password you entered is incorrect' },
+                    { success: false, error: 'New password must be different from your current password' },
                     { status: 400 }
                 );
             }
 
-            const hashedPassword = await bcrypt.hash(newPassword, 10);
+            const hashedPassword = await bcrypt.hash(newPassword, 12);
             updateData.password = hashedPassword;
             updateData.tokenVersion = { increment: 1 };
         }
@@ -176,24 +229,40 @@ export async function PUT(req: Request) {
             include: { company: true }
         });
 
-        // Issue fresh token if email or password changed
-        const token = jwt.sign(
-            {
+        let token: string | undefined;
+        if (isEmailChanging || isPasswordChanging) {
+            await revokeAllUserSessions(updatedDriver.id);
+            const mobileSession = await createUserSession({
+                userId: updatedDriver.id,
+                companyId: updatedDriver.companyId,
+                clientType: 'MOBILE',
+                deviceLabel: 'Vigil Driver Mobile App',
+                ipAddress: ip,
+            });
+            token = signDriverAccessToken({
                 id: updatedDriver.id,
-                email: updatedDriver.email,
                 companyId: updatedDriver.companyId,
                 role: updatedDriver.role,
                 tokenVersion: updatedDriver.tokenVersion ?? 0,
-            },
-            getJwtSecret(),
-            { expiresIn: '7d' }
-        );
+                sessionId: mobileSession.tokenId,
+            });
+            await recordSecurityEvent({
+                event: isPasswordChanging ? 'DRIVER_PASSWORD_CHANGED' : 'DRIVER_EMAIL_CHANGED',
+                outcome: 'SUCCESS',
+                companyId: updatedDriver.companyId,
+                actorId: updatedDriver.id,
+                actorRole: updatedDriver.role,
+                resourceType: 'User',
+                resourceId: updatedDriver.id,
+                ipAddress: ip,
+            });
+        }
 
         return NextResponse.json({
             success: true,
             message: 'Profile updated successfully',
             data: {
-                token,
+                ...(token ? { token } : {}),
                 driver: {
                     id: updatedDriver.id,
                     name: updatedDriver.name,

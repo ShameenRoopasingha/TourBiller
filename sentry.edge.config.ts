@@ -15,16 +15,21 @@ if (dsn) {
     enableLogs: true,
     sendDefaultPii: false,
     beforeSend(event) {
-      if (event.request?.headers) {
-        delete event.request.headers.authorization;
-        delete event.request.headers.cookie;
-        delete event.request.headers['x-bitgard-signature'];
-        delete event.request.headers['x-forwarded-for'];
-        delete event.request.headers['x-real-ip'];
-        delete event.request.headers['x-vercel-forwarded-for'];
-        delete event.request.headers['cf-connecting-ip'];
-        delete event.request.headers['true-client-ip'];
-        delete event.request.headers['forwarded'];
+      if (event.request) {
+        delete event.request.query_string;
+        delete event.request.data;
+        delete event.request.cookies;
+        if (event.request.headers) {
+          delete event.request.headers.authorization;
+          delete event.request.headers.cookie;
+          delete event.request.headers['x-bitgard-signature'];
+          delete event.request.headers['x-forwarded-for'];
+          delete event.request.headers['x-real-ip'];
+          delete event.request.headers['x-vercel-forwarded-for'];
+          delete event.request.headers['cf-connecting-ip'];
+          delete event.request.headers['true-client-ip'];
+          delete event.request.headers['forwarded'];
+        }
       }
       if (event.user) {
         delete event.user.email;

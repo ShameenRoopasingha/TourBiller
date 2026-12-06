@@ -5,7 +5,9 @@ import { prisma } from '@/lib/prisma';
 import { checkDistributedRateLimit } from '@/lib/rate-limit';
 import { getClientIp, hashIpAddress } from '@/lib/crypto-utils';
 import { registerOrSwitchWorkstation } from '@/lib/workstations';
-import { recordAuditLog } from '@/lib/audit';
+import { recordAuditLog, recordSecurityEvent } from '@/lib/audit';
+
+const DUMMY_BCRYPT_HASH = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8u3i4bM2nK1h3v2r1W8kO5Q7X1qQ2u';
 import {
     TRUSTED_DEVICE_COOKIE_NAME,
     TRUSTED_DEVICE_MAX_AGE_SECONDS,
@@ -57,6 +59,13 @@ export async function POST(request: Request) {
 
         const user = await prisma.user.findUnique({ where: { email } });
         if (!user) {
+            await bcrypt.compare(parsed.data.password, DUMMY_BCRYPT_HASH);
+            await recordSecurityEvent({
+                event: 'WORKSTATION_AUTH_FAILED',
+                outcome: 'FAILURE',
+                ipAddress: clientIp,
+                reason: 'Invalid credentials',
+            });
             return NextResponse.json(
                 { allowed: false, error: 'Invalid email or password. Please verify your credentials.' },
                 { status: 401 }
@@ -65,6 +74,15 @@ export async function POST(request: Request) {
 
         const validPassword = await bcrypt.compare(parsed.data.password, user.password);
         if (!validPassword) {
+            await recordSecurityEvent({
+                event: 'WORKSTATION_AUTH_FAILED',
+                outcome: 'FAILURE',
+                companyId: user.companyId,
+                actorId: user.id,
+                actorRole: user.role,
+                ipAddress: clientIp,
+                reason: 'Invalid password',
+            });
             return NextResponse.json(
                 { allowed: false, error: 'Invalid email or password. Please verify your credentials.' },
                 { status: 401 }
@@ -102,6 +120,15 @@ export async function POST(request: Request) {
                     15 * 60 * 1000
                 );
                 if (mfaRl.limited) {
+                    await recordSecurityEvent({
+                        event: 'WORKSTATION_MFA_RATE_LIMITED',
+                        outcome: 'BLOCKED',
+                        companyId: user.companyId,
+                        actorId: user.id,
+                        actorRole: user.role,
+                        ipAddress: clientIp,
+                        reason: 'Workstation MFA attempts exceeded',
+                    });
                     return NextResponse.json(
                         { allowed: false, error: 'Too many authenticator attempts. Please try again in 15 minutes.' },
                         { status: 429 }
@@ -112,8 +139,18 @@ export async function POST(request: Request) {
                     encryptedSecret: user.mfaSecret,
                     backupHashes: user.mfaBackupCodes || [],
                     code: parsed.data.totpCode,
+                    lastTotpStep: user.lastTotpStep,
                 });
                 if (!mfaCheck.valid) {
+                    await recordSecurityEvent({
+                        event: 'WORKSTATION_MFA_FAILED',
+                        outcome: 'FAILURE',
+                        companyId: user.companyId,
+                        actorId: user.id,
+                        actorRole: user.role,
+                        ipAddress: clientIp,
+                        reason: 'Invalid or replayed TOTP/backup code',
+                    });
                     return NextResponse.json(
                         {
                             allowed: false,

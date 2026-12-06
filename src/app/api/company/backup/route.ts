@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guard';
 import { recordAuditLog } from '@/lib/audit';
-import { getClientIp, hashIpAddress } from '@/lib/security';
+import { getClientIp, hashIpAddress, buildSafeContentDisposition } from '@/lib/security';
 import { enforceApiRateLimit } from '@/lib/api-rate-limit';
+
+const MAX_BACKUP_ROWS = 5000;
 
 export async function GET(request: NextRequest) {
   try {
@@ -46,19 +48,19 @@ export async function GET(request: NextRequest) {
           updatedAt: true,
         },
       }),
-      prisma.vehicle.findMany({ where: { companyId } }),
+      prisma.vehicle.findMany({ where: { companyId }, take: MAX_BACKUP_ROWS }),
     ]);
     const [customers, bookings] = await Promise.all([
-      prisma.customer.findMany({ where: { companyId } }),
-      prisma.booking.findMany({ where: { companyId } }),
+      prisma.customer.findMany({ where: { companyId }, take: MAX_BACKUP_ROWS }),
+      prisma.booking.findMany({ where: { companyId }, take: MAX_BACKUP_ROWS }),
     ]);
     const [quotations, tourSchedules] = await Promise.all([
-      prisma.quotation.findMany({ where: { companyId } }),
-      prisma.tourSchedule.findMany({ where: { companyId } }),
+      prisma.quotation.findMany({ where: { companyId }, take: MAX_BACKUP_ROWS }),
+      prisma.tourSchedule.findMany({ where: { companyId }, take: MAX_BACKUP_ROWS }),
     ]);
     const [expenses, activities] = await Promise.all([
-      prisma.vehicleExpense.findMany({ where: { companyId } }),
-      prisma.tripActivity.findMany({ where: { companyId } }),
+      prisma.vehicleExpense.findMany({ where: { companyId }, take: MAX_BACKUP_ROWS }),
+      prisma.tripActivity.findMany({ where: { companyId }, take: MAX_BACKUP_ROWS }),
     ]);
 
     if (!businessInfo) {
@@ -96,7 +98,8 @@ export async function GET(request: NextRequest) {
     return new NextResponse(JSON.stringify(fullBackup, null, 2), {
       headers: {
         'Content-Type': 'application/json',
-        'Content-Disposition': `attachment; filename="Business_Backup_${businessInfo.companyName?.replace(/\s+/g, '_') || companyId}.json"`,
+        'Content-Disposition': buildSafeContentDisposition(`Business_Backup_${businessInfo.companyName || companyId}`, 'json'),
+        'Cache-Control': 'no-store',
       },
     });
 

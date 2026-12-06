@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { notify } from '@/lib/notifications';
-import { Loader2, Plus, Trash2, Shield, Truck, Search, CheckCircle2, Clock, MailCheck, Send, KeyRound, Copy, ExternalLink, IdCard, BellRing } from 'lucide-react';
+import { Loader2, Plus, Trash2, Shield, Truck, Search, CheckCircle2, Clock, MailCheck, Send, KeyRound, Copy, ExternalLink, IdCard, BellRing, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
@@ -127,6 +127,7 @@ export default function UsersPage() {
     const [editLicenseExpiry, setEditLicenseExpiry] = useState('');
     const [isSavingCompliance, setIsSavingCompliance] = useState(false);
     const [isRunningDigest, setIsRunningDigest] = useState(false);
+    const [revokingUserId, setRevokingUserId] = useState<string | null>(null);
 
     // Fuse.js Fuzzy search for users
     const { query: searchQuery, setQuery: setSearchQuery, results: filteredUsers } = useFuzzySearch(
@@ -274,6 +275,25 @@ export default function UsersPage() {
             notify.error(err instanceof Error ? err.message : 'Failed to generate reset link');
         } finally {
             setIsGeneratingReset(false);
+        }
+    };
+
+    const handleAdminRevokeSessions = async (user: User) => {
+        setRevokingUserId(user.id);
+        try {
+            const res = await fetch(`/api/users/${encodeURIComponent(user.id)}/sessions`, {
+                method: 'POST',
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                notify.success(`All active sessions revoked for ${user.name}.`);
+            } else {
+                notify.error(data.error || 'Failed to revoke user sessions');
+            }
+        } catch {
+            notify.error('Failed to revoke user sessions');
+        } finally {
+            setRevokingUserId(null);
         }
     };
 
@@ -866,6 +886,20 @@ export default function UsersPage() {
                                                             disabled={isGeneratingReset}
                                                         >
                                                             <KeyRound className="h-4 w-4" />
+                                                        </Button>
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            title="Force Logout / Revoke All Sessions"
+                                                            className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/30"
+                                                            onClick={() => handleAdminRevokeSessions(user)}
+                                                            disabled={revokingUserId === user.id}
+                                                        >
+                                                            {revokingUserId === user.id ? (
+                                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                                            ) : (
+                                                                <LogOut className="h-4 w-4" />
+                                                            )}
                                                         </Button>
                                                         <Button
                                                             variant="ghost"

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { verifyBitgardSyncSignature, hashOpaqueToken, isAllowedSourceIp } from '@/lib/security';
 import { sendPasswordResetEmail } from '@/lib/open-source-mailer';
+import { enforceApiRateLimit } from '@/lib/api-rate-limit';
 
 const syncPayloadSchema = z.object({
     deliveryId: z.string().trim().min(1).max(160),
@@ -45,6 +46,13 @@ const GRANTING_STATUSES = new Set(['ACTIVE', 'LIFETIME', 'TRIALING']);
 
 export async function POST(request: Request) {
     try {
+        const rl = await enforceApiRateLimit(request, {
+            prefix: 'vigil-bitgard-sync',
+            maxAttempts: 120,
+            windowMs: 60 * 1000,
+        });
+        if (rl.limited) return rl.response;
+
         if (!isAllowedSourceIp(request, process.env.BITGARD_SYNC_ALLOWED_IPS)) {
             return NextResponse.json(
                 { success: false, error: 'Source IP is not allowlisted for Bitgard sync' },

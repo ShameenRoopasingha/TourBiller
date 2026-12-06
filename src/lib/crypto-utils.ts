@@ -142,23 +142,71 @@ export function isAdminOrOwnerRole(role?: string | null): boolean {
 
 /**
  * Escapes a single CSV cell value and neutralizes spreadsheet formula injection
- * (`=`, `+`, `-`, `@`, `\t`, `\r`).
+ * (`=`, `+`, `-`, `@`, `\t`, `\r`, or leading whitespace/newlines before a formula char — ASVS 1.2).
  */
 export function escapeCsvCell(value: unknown): string {
     const raw = value === null || value === undefined ? '' : String(value);
-    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    const safe = /^[\s\t\r\n]*[=+\-@]/.test(raw) || /^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
     return `"${safe.replace(/"/g, '""')}"`;
 }
 
 /**
- * Extracts client IP address for rate-limit keys.
+ * HTML-escapes dynamic values before interpolating into outbound HTML emails or templates (ASVS 1.2.1).
+ */
+export function escapeHtml(value: unknown): string {
+    const raw = value === null || value === undefined ? '' : String(value);
+    return raw
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+/**
+ * Strips CR/LF/null control characters to prevent SMTP and HTTP header injection (ASVS 1.3.11).
+ */
+export function stripHeaderCrLf(value: string, maxLen = 250): string {
+    return value.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').trim().slice(0, maxLen);
+}
+
+/**
+ * Produces an RFC 6266 safe Content-Disposition header value with sanitized ASCII fallback and UTF-8 filename*.
+ */
+export function buildSafeContentDisposition(baseName: string, ext: string): string {
+    const cleanBase =
+        baseName
+            .replace(/[\r\n\x00-\x1f\x7f"\\/;:*?<>|]+/g, '_')
+            .replace(/\s+/g, '_')
+            .replace(/^[._]+|[._]+$/g, '')
+            .slice(0, 64) || 'export';
+    const cleanExt = ext.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10) || 'bin';
+    const asciiSafe = `${cleanBase.replace(/[^\x20-\x7E]/g, '_')}.${cleanExt}`;
+    const encodedUtf8 = encodeURIComponent(`${cleanBase}.${cleanExt}`);
+    return `attachment; filename="${asciiSafe}"; filename*=UTF-8''${encodedUtf8}`;
+}
+
+/**
+ * Extracts client IP address prioritizing trusted Vercel/platform edge headers (ASVS 4.1.3 / 15.3.4).
  */
 export function getClientIp(req: Request): string {
-    return (
-        req.headers.get('x-real-ip')?.trim() ||
-        req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-        'unknown-ip'
-    );
+    const vercelForwarded = req.headers.get('x-vercel-forwarded-for');
+    if (vercelForwarded) {
+        const parts = vercelForwarded.split(',').map((s) => s.trim()).filter(Boolean);
+        if (parts.length > 0) return parts[0];
+    }
+    const cfConnectingIp = req.headers.get('cf-connecting-ip')?.trim();
+    if (cfConnectingIp) return cfConnectingIp;
+
+    const realIp = req.headers.get('x-real-ip')?.trim();
+    if (realIp) return realIp;
+
+    const forwardedFor = req.headers.get('x-forwarded-for');
+    if (forwardedFor) {
+        const parts = forwardedFor.split(',').map((s) => s.trim()).filter(Boolean);
+        if (parts.length > 0) return parts[parts.length - 1];
+    }
+    return 'unknown-ip';
 }
 
 /**

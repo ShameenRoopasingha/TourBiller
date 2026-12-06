@@ -1,8 +1,22 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth-guard';
 import { prisma } from '@/lib/prisma';
 import { sendDocumentEmail } from '@/lib/email-service';
 import { enforceApiRateLimit } from '@/lib/api-rate-limit';
+import { formatApiErrorResponse } from '@/lib/error-handler';
+
+const EmailSendRequestSchema = z.object({
+    to: z.string().trim().email('A valid recipient email address is required.').max(160),
+    subject: z.string().trim().max(200).optional(),
+    message: z.string().trim().max(2000).optional(),
+    documentType: z.enum(['quotation', 'bill'], {
+        message: 'Invalid document type. Must be quotation or bill.',
+    }),
+    documentId: z.string().trim().min(1, 'Document ID is required.').max(100),
+    pdfBase64: z.string().max(10_000_000, 'PDF attachment is too large.').optional(),
+    filename: z.string().trim().max(150).optional(),
+});
 
 export async function POST(req: Request) {
     try {
@@ -25,7 +39,14 @@ export async function POST(req: Request) {
         });
         if (rl.limited) return rl.response;
 
-        const body = await req.json();
+        const rawBody = await req.json().catch(() => null);
+        const parsed = EmailSendRequestSchema.safeParse(rawBody);
+        if (!parsed.success) {
+            return NextResponse.json(
+                { success: false, error: parsed.error.issues[0]?.message || 'Invalid email request.' },
+                { status: 400 }
+            );
+        }
         const {
             to,
             subject,
@@ -34,28 +55,7 @@ export async function POST(req: Request) {
             documentId,
             pdfBase64,
             filename,
-        } = body;
-
-        if (!to || typeof to !== 'string' || !to.includes('@')) {
-            return NextResponse.json(
-                { success: false, error: 'A valid recipient email address is required.' },
-                { status: 400 }
-            );
-        }
-
-        if (!documentType || !['quotation', 'bill'].includes(documentType)) {
-            return NextResponse.json(
-                { success: false, error: 'Invalid document type. Must be quotation or bill.' },
-                { status: 400 }
-            );
-        }
-
-        if (!documentId || typeof documentId !== 'string') {
-            return NextResponse.json(
-                { success: false, error: 'Document ID is required.' },
-                { status: 400 }
-            );
-        }
+        } = parsed.data;
 
         const companyId = authCheck.companyId;
         const profile = await prisma.businessProfile.findUnique({ where: { id: companyId } });
@@ -179,11 +179,6 @@ export async function POST(req: Request) {
             });
         }
     } catch (err: unknown) {
-        console.error('API /api/email/send error:', err);
-        const message = err instanceof Error ? err.message : 'Internal server error while sending email.';
-        return NextResponse.json(
-            { success: false, error: message },
-            { status: 500 }
-        );
+        return formatApiErrorResponse(err, 'Failed to send email. Please try again later.');
     }
 }

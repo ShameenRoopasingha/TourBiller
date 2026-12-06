@@ -7,6 +7,10 @@ import crypto from 'crypto';
 import { checkDistributedRateLimit } from '@/lib/rate-limit';
 import { sendPasswordResetEmail } from '@/lib/open-source-mailer';
 import { hashOpaqueToken } from '@/lib/crypto-utils';
+import { validatePasswordAgainstPolicy } from '@/lib/password-policy';
+import { revokeAllUserSessions } from '@/lib/sessions';
+import { recordSecurityEvent } from '@/lib/audit';
+import { formatActionError, SafeUserError } from '@/lib/error-handler';
 
 /**
  * Request a password reset OTP and link (forgot password)
@@ -34,10 +38,10 @@ export async function requestPasswordReset(formData: FormData): Promise<ActionRe
             return { success: true };
         }
 
-        // Generate a 6-digit OTP code using CSPRNG and a secure random token
+        // Generate a 6-digit OTP code using CSPRNG and a secure random token (10-min OOB lifetime per ASVS 6.5.5)
         const otpCode = crypto.randomInt(100000, 1000000).toString();
         const token = crypto.randomBytes(32).toString('hex');
-        const expires = new Date(Date.now() + 3600000);
+        const expires = new Date(Date.now() + 10 * 60 * 1000);
 
         // Delete any existing tokens for this email
         await prisma.passwordResetToken.deleteMany({
@@ -68,20 +72,7 @@ export async function requestPasswordReset(formData: FormData): Promise<ActionRe
             return { success: false, error: mailResult.error || 'Failed to send password reset email' };
         }
 
-        if (mailResult.isDevFallback && process.env.NODE_ENV !== 'production') {
-            return {
-                success: true,
-                data: {
-                    isDevFallback: true,
-                    resetLink,
-                    otpCode,
-                },
-                isDevFallback: true,
-                resetLink,
-                otpCode,
-            };
-        }
-
+        // ASVS 6.5.5: Never return plaintext OTP or reset links in server action / HTTP responses
         return { success: true };
     } catch (error) {
         console.error('Error requesting password reset:', error);
@@ -170,57 +161,92 @@ export async function resetPassword(formData: FormData): Promise<ActionResult<vo
             return { success: false, error: `Too many attempts. Please try again in ${retryMinutes} minute(s).` };
         }
 
-        // Atomic: verify, update password, increment tokenVersion (revokes mobile JWTs), and delete token
+        let resetUserId: string | null = null;
+        let resetCompanyId: string | null = null;
+
+        // Atomic: verify, check password policy & history, update password, increment tokenVersion, and delete token
         await prisma.$transaction(async (tx) => {
             let resetToken = null;
 
             if (token) {
                 resetToken = await tx.passwordResetToken.findUnique({
-                    where: { token: hashOpaqueToken(token) }
+                    where: { token: hashOpaqueToken(token) },
                 });
             } else if (email && otpCode) {
                 resetToken = await tx.passwordResetToken.findFirst({
                     where: {
                         email,
                         otpCode: hashOpaqueToken(otpCode),
-                        expires: { gt: new Date() }
-                    }
+                        expires: { gt: new Date() },
+                    },
                 });
             }
 
             if (!resetToken || resetToken.expires < new Date()) {
-                throw new Error('Invalid or expired reset code/token');
+                throw new SafeUserError('Invalid or expired reset code/token');
             }
 
             const user = await tx.user.findUnique({
-                where: { email: resetToken.email }
+                where: { email: resetToken.email },
+                include: { company: { select: { companyName: true } } },
             });
 
             if (!user) {
-                throw new Error('User account not found');
+                throw new SafeUserError('User account not found');
             }
 
-            // Hash new password
+            const reusedPassword = await bcrypt.compare(password, user.password);
+            if (reusedPassword) {
+                throw new SafeUserError('New password must be different from your current password.');
+            }
+
+            const policyCheck = await validatePasswordAgainstPolicy(password, {
+                email: user.email,
+                name: user.name,
+                companyName: user.company?.companyName,
+            });
+            if (!policyCheck.valid) {
+                throw new SafeUserError(policyCheck.error || 'Password does not meet security requirements.');
+            }
+
             const hashedPassword = await bcrypt.hash(password, 10);
 
-            // Update password, increment tokenVersion, and delete all tokens for this user
+            // Preserve mfaEnabled & increment tokenVersion so MFA is never bypassed and old sessions revoke (ASVS 6.4.3)
             await tx.user.update({
                 where: { email: user.email },
                 data: {
                     password: hashedPassword,
                     tokenVersion: { increment: 1 },
-                }
+                },
             });
 
             await tx.passwordResetToken.deleteMany({
-                where: { email: user.email }
+                where: { email: user.email },
             });
+
+            resetUserId = user.id;
+            resetCompanyId = user.companyId;
         });
+
+        if (resetUserId) {
+            await revokeAllUserSessions(resetUserId);
+            await recordSecurityEvent({
+                event: 'PASSWORD_RESET_COMPLETED',
+                outcome: 'SUCCESS',
+                companyId: resetCompanyId,
+                actorId: resetUserId,
+                resourceType: 'User',
+                resourceId: resetUserId,
+            });
+        }
 
         return { success: true };
     } catch (error: unknown) {
-        console.error('Error resetting password:', error);
-        const message = error instanceof Error ? error.message : 'Failed to reset password';
-        return { success: false, error: message };
+        await recordSecurityEvent({
+            event: 'PASSWORD_RESET_FAILED',
+            outcome: 'FAILURE',
+            reason: error instanceof SafeUserError ? error.message : 'Password reset failure',
+        });
+        return formatActionError(error, 'Failed to reset password');
     }
 }

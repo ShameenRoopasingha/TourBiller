@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guard';
 import { hashOpaqueToken } from '@/lib/crypto-utils';
+import { enforceApiRateLimit } from '@/lib/api-rate-limit';
 import { recordAuditLog } from '@/lib/audit';
 import { revalidatePath } from 'next/cache';
 
@@ -11,12 +12,18 @@ const ShareLinkRequestSchema = z.object({
     expiryHours: z.coerce.number().int().min(1).max(720).optional().default(72),
 });
 
-function resolveAppOrigin(req: NextRequest): string {
+function resolveAppOrigin(): string {
     const envUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-    if (envUrl) return envUrl.replace(/\/+$/, '');
-    const proto = req.headers.get('x-forwarded-proto') || 'https';
-    const host = req.headers.get('host');
-    if (host) return `${proto}://${host}`;
+    if (envUrl) {
+        try {
+            const parsed = new URL(envUrl);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                return parsed.origin;
+            }
+        } catch {
+            // Fall through to canonical default
+        }
+    }
     return 'https://vigil.bitgard.tech';
 }
 
@@ -26,6 +33,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         if (!authCheck.authorized) {
             return NextResponse.json({ success: false, error: authCheck.error }, { status: 401 });
         }
+
+        const rl = await enforceApiRateLimit(req, {
+            prefix: 'vigil-booking-share-link',
+            identifier: `${authCheck.companyId}:${authCheck.userId}`,
+            maxAttempts: 30,
+            windowMs: 15 * 60 * 1000,
+        });
+        if (rl.limited) return rl.response;
 
         const { id } = await params;
         const rawBody = await req.json().catch(() => ({}));
@@ -73,7 +88,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         });
 
         revalidatePath(`/bookings/${booking.id}`);
-        const shareUrl = `${resolveAppOrigin(req)}/track/${rawToken}`;
+        const shareUrl = `${resolveAppOrigin()}/track/${rawToken}`;
 
         return NextResponse.json({
             success: true,

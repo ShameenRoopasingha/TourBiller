@@ -1,15 +1,49 @@
 'use server';
 
+import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { BillSchema, BusinessProfileSchema, type ActionResult } from '@/lib/validations';
 import { Prisma, type Bill, type BusinessProfile } from '@prisma/client';
 import { calculateTotalAmount } from '@/lib/calculations';
 import { revalidateFor } from '@/lib/revalidation';
 import { requireAdmin, requireAuth } from '@/lib/auth-guard';
-import { formatActionError } from '@/lib/error-handler';
+import { SafeUserError, formatActionError } from '@/lib/error-handler';
 import { checkTierFeature } from '@/lib/subscription';
 import { recordAuditLog } from '@/lib/audit';
 import { requestCache } from '@/lib/request-cache';
+
+function parseOptionalBillFloat(raw: FormDataEntryValue | null, defaultValue: number): number {
+  if (raw === null || raw === undefined) return defaultValue;
+  const trimmed = String(raw).trim();
+  if (trimmed === '') return defaultValue;
+  return Number(trimmed);
+}
+
+function parseValidatedItinerary(raw: FormDataEntryValue | null): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 50_000) {
+    throw new SafeUserError('Itinerary payload is too large');
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) {
+      throw new SafeUserError('Invalid itinerary structure');
+    }
+    return JSON.stringify(parsed);
+  } catch (err) {
+    if (err instanceof SafeUserError) throw err;
+    throw new SafeUserError('Invalid itinerary JSON');
+  }
+}
+
+const InitialCurrencySetupSchema = z.object({
+  currency: z.string().trim().regex(/^[A-Za-z]{3}$/, 'Invalid ISO 4217 currency code'),
+  usdRate: z.number().finite().positive().max(1_000_000).optional(),
+  countryCode: z.string().trim().regex(/^[a-z]{2}$/i, 'Invalid country code').optional(),
+  countryName: z.string().trim().min(1).max(80).optional(),
+});
 
 const findBusinessProfileForRequest = requestCache((companyId: string) =>
   prisma.businessProfile.findUnique({
@@ -33,27 +67,27 @@ export async function createBill(formData: FormData): Promise<ActionResult<strin
       customerName: formData.get('customerName') as string,
       customerAddress: (formData.get('customerAddress') as string) || undefined,
       route: formData.get('route') as string,
-      startMeter: parseFloat(formData.get('startMeter') as string),
-      endMeter: parseFloat(formData.get('endMeter') as string),
-      hireRate: parseFloat(formData.get('hireRate') as string),
-      waitingCharge: parseFloat(formData.get('waitingCharge') as string) || 0,
-      gatePass: parseFloat(formData.get('gatePass') as string) || 0,
-      packageCharge: parseFloat(formData.get('packageCharge') as string) || 0,
-      advanceAmount: parseFloat(formData.get('advanceAmount') as string) || 0,
-      allowedKm: parseFloat(formData.get('allowedKm') as string) || 0,
+      startMeter: Number(formData.get('startMeter')),
+      endMeter: Number(formData.get('endMeter')),
+      hireRate: Number(formData.get('hireRate')),
+      waitingCharge: parseOptionalBillFloat(formData.get('waitingCharge'), 0),
+      gatePass: parseOptionalBillFloat(formData.get('gatePass'), 0),
+      packageCharge: parseOptionalBillFloat(formData.get('packageCharge'), 0),
+      advanceAmount: parseOptionalBillFloat(formData.get('advanceAmount'), 0),
+      allowedKm: parseOptionalBillFloat(formData.get('allowedKm'), 0),
       currency: (formData.get('currency') as string) || 'LKR',
-      exchangeRate: parseFloat(formData.get('exchangeRate') as string) || 1,
+      exchangeRate: parseOptionalBillFloat(formData.get('exchangeRate'), 1),
       paymentMethod: (formData.get('paymentMethod') as string) || 'CASH',
       startDate: formData.get('startDate') ? new Date(formData.get('startDate') as string) : undefined,
       endDate: formData.get('endDate') ? new Date(formData.get('endDate') as string) : undefined,
-      extraHours: parseFloat(formData.get('extraHours') as string) || 0,
-      extraHourRate: parseFloat(formData.get('extraHourRate') as string) || 0,
-      extraKm: parseFloat(formData.get('extraKm') as string) || 0,
-      accommodationCharge: parseFloat(formData.get('accommodationCharge') as string) || 0,
-      mealsCharge: parseFloat(formData.get('mealsCharge') as string) || 0,
-      activitiesCharge: parseFloat(formData.get('activitiesCharge') as string) || 0,
-      otherCostsCharge: parseFloat(formData.get('otherCostsCharge') as string) || 0,
-      scheduledDays: parseFloat(formData.get('scheduledDays') as string) || 1,
+      extraHours: parseOptionalBillFloat(formData.get('extraHours'), 0),
+      extraHourRate: parseOptionalBillFloat(formData.get('extraHourRate'), 0),
+      extraKm: parseOptionalBillFloat(formData.get('extraKm'), 0),
+      accommodationCharge: parseOptionalBillFloat(formData.get('accommodationCharge'), 0),
+      mealsCharge: parseOptionalBillFloat(formData.get('mealsCharge'), 0),
+      activitiesCharge: parseOptionalBillFloat(formData.get('activitiesCharge'), 0),
+      otherCostsCharge: parseOptionalBillFloat(formData.get('otherCostsCharge'), 0),
+      scheduledDays: parseOptionalBillFloat(formData.get('scheduledDays'), 1),
     };
 
     // Validate the data
@@ -99,7 +133,7 @@ export async function createBill(formData: FormData): Promise<ActionResult<strin
 
     // Save to database (use transaction to ensure bill + booking update are atomic)
     const bookingId = formData.get('bookingId') as string;
-    const itinerary = formData.get('itinerary') as string | null;
+    const itinerary = parseValidatedItinerary(formData.get('itinerary'));
 
     // Check if vehicle exists in company fleet to link foreign key
     const fleetVehicle = await prisma.vehicle.findUnique({
@@ -197,27 +231,27 @@ export async function updateBill(id: string, formData: FormData): Promise<Action
       customerName: formData.get('customerName') as string,
       customerAddress: (formData.get('customerAddress') as string) || undefined,
       route: formData.get('route') as string,
-      startMeter: parseFloat(formData.get('startMeter') as string),
-      endMeter: parseFloat(formData.get('endMeter') as string),
-      hireRate: parseFloat(formData.get('hireRate') as string),
-      waitingCharge: parseFloat(formData.get('waitingCharge') as string) || 0,
-      gatePass: parseFloat(formData.get('gatePass') as string) || 0,
-      packageCharge: parseFloat(formData.get('packageCharge') as string) || 0,
-      advanceAmount: parseFloat(formData.get('advanceAmount') as string) || 0,
-      allowedKm: parseFloat(formData.get('allowedKm') as string) || 0,
+      startMeter: Number(formData.get('startMeter')),
+      endMeter: Number(formData.get('endMeter')),
+      hireRate: Number(formData.get('hireRate')),
+      waitingCharge: parseOptionalBillFloat(formData.get('waitingCharge'), 0),
+      gatePass: parseOptionalBillFloat(formData.get('gatePass'), 0),
+      packageCharge: parseOptionalBillFloat(formData.get('packageCharge'), 0),
+      advanceAmount: parseOptionalBillFloat(formData.get('advanceAmount'), 0),
+      allowedKm: parseOptionalBillFloat(formData.get('allowedKm'), 0),
       currency: (formData.get('currency') as string) || 'LKR',
-      exchangeRate: parseFloat(formData.get('exchangeRate') as string) || 1,
+      exchangeRate: parseOptionalBillFloat(formData.get('exchangeRate'), 1),
       paymentMethod: (formData.get('paymentMethod') as string) || 'CASH',
       startDate: formData.get('startDate') ? new Date(formData.get('startDate') as string) : undefined,
       endDate: formData.get('endDate') ? new Date(formData.get('endDate') as string) : undefined,
-      extraHours: parseFloat(formData.get('extraHours') as string) || 0,
-      extraHourRate: parseFloat(formData.get('extraHourRate') as string) || 0,
-      extraKm: parseFloat(formData.get('extraKm') as string) || 0,
-      accommodationCharge: parseFloat(formData.get('accommodationCharge') as string) || 0,
-      mealsCharge: parseFloat(formData.get('mealsCharge') as string) || 0,
-      activitiesCharge: parseFloat(formData.get('activitiesCharge') as string) || 0,
-      otherCostsCharge: parseFloat(formData.get('otherCostsCharge') as string) || 0,
-      scheduledDays: parseFloat(formData.get('scheduledDays') as string) || 1,
+      extraHours: parseOptionalBillFloat(formData.get('extraHours'), 0),
+      extraHourRate: parseOptionalBillFloat(formData.get('extraHourRate'), 0),
+      extraKm: parseOptionalBillFloat(formData.get('extraKm'), 0),
+      accommodationCharge: parseOptionalBillFloat(formData.get('accommodationCharge'), 0),
+      mealsCharge: parseOptionalBillFloat(formData.get('mealsCharge'), 0),
+      activitiesCharge: parseOptionalBillFloat(formData.get('activitiesCharge'), 0),
+      otherCostsCharge: parseOptionalBillFloat(formData.get('otherCostsCharge'), 0),
+      scheduledDays: parseOptionalBillFloat(formData.get('scheduledDays'), 1),
     };
 
     // Validate the data
@@ -264,7 +298,7 @@ export async function updateBill(id: string, formData: FormData): Promise<Action
       validatedData.otherCostsCharge
     );
 
-    const itinerary = formData.get('itinerary') as string | null;
+    const itinerary = parseValidatedItinerary(formData.get('itinerary'));
 
     // Update the bill
     const updatedBill = await prisma.bill.updateMany({
@@ -372,6 +406,24 @@ export async function getBillById(id: string): Promise<ActionResult<Bill>> {
       };
     }
 
+    if (authCheck.role === 'DRIVER') {
+      const assignedBooking = await prisma.booking.findFirst({
+        where: {
+          companyId: authCheck.companyId,
+          driverId: authCheck.userId,
+          vehicleNo: bill.vehicleNo,
+          customerName: bill.customerName,
+        },
+        select: { id: true },
+      });
+      if (!assignedBooking) {
+        return {
+          success: false,
+          error: 'Forbidden: You are not assigned to this tour bill',
+        };
+      }
+    }
+
     return {
       success: true,
       data: bill,
@@ -470,7 +522,20 @@ export async function configureInitialCurrency(
       return { success: false, error: authCheck.error };
     }
 
-    const normalizedCurrency = (currency || 'LKR').toUpperCase().trim();
+    const parsed = InitialCurrencySetupSchema.safeParse({
+      currency: currency || 'LKR',
+      usdRate,
+      countryCode,
+      countryName,
+    });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || 'Invalid currency configuration',
+      };
+    }
+
+    const normalizedCurrency = parsed.data.currency.toUpperCase();
     if (normalizedCurrency !== 'LKR') {
       const fxTierCheck = await checkTierFeature(authCheck.companyId, 'multiCurrency');
       if (!fxTierCheck.allowed) {
@@ -481,11 +546,11 @@ export async function configureInitialCurrency(
     const profile = await prisma.businessProfile.update({
       where: { id: authCheck.companyId },
       data: {
-        currency: (currency || 'LKR').toUpperCase().trim(),
+        currency: normalizedCurrency,
         currencyConfigured: true,
-        ...(usdRate && usdRate > 0 ? { usdRate } : {}),
-        ...(countryCode ? { countryCode: countryCode.toLowerCase().trim() } : {}),
-        ...(countryName ? { countryName: countryName.trim() } : {}),
+        ...(parsed.data.usdRate ? { usdRate: parsed.data.usdRate } : {}),
+        ...(parsed.data.countryCode ? { countryCode: parsed.data.countryCode.toLowerCase() } : {}),
+        ...(parsed.data.countryName ? { countryName: parsed.data.countryName } : {}),
       },
     });
 

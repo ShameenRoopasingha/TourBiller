@@ -117,6 +117,7 @@ export async function cancelCompanySubscription(
             const signatureHeaders = signBitgardSyncPayload(rawBody, syncSecret, deliveryId);
             const remoteRes = await fetch(`${bitgardOrigin}/api/dodo/cancel`, {
                 method: 'POST',
+                redirect: 'manual',
                 headers: {
                     'Content-Type': 'application/json',
                     ...signatureHeaders,

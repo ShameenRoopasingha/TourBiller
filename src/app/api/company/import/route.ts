@@ -64,14 +64,19 @@ export async function POST(request: NextRequest) {
     let importedCount = 0;
 
     if (entityType === 'customers') {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       const customersToInsert = data
-        .map((row: Record<string, unknown>) => ({
-          companyId,
-          name: String(row.Name || row.name || ''),
-          mobile: String(row.Mobile || row.mobile || ''),
-          email: row.Email || row.email ? String(row.Email || row.email) : null,
-          address: row.Address || row.address ? String(row.Address || row.address) : null,
-        }))
+        .slice(0, 5000)
+        .map((row: Record<string, unknown>) => {
+          const rawEmail = row.Email || row.email ? String(row.Email || row.email).trim().slice(0, 160) : null;
+          return {
+            companyId,
+            name: String(row.Name || row.name || '').trim().slice(0, 120),
+            mobile: String(row.Mobile || row.mobile || '').trim().slice(0, 32),
+            email: rawEmail && emailRegex.test(rawEmail) ? rawEmail : null,
+            address: row.Address || row.address ? String(row.Address || row.address).trim().slice(0, 250) : null,
+          };
+        })
         .filter((c) => Boolean(c.name)); // Customer name is mandatory
 
       const result = await prisma.customer.createMany({
@@ -90,14 +95,19 @@ export async function POST(request: NextRequest) {
       }
 
       const vehiclesToInsert = data
-        .map((row: Record<string, unknown>) => ({
-          companyId,
-          vehicleNo: String(row['Vehicle No'] || row.vehicleNo || row.VehicleNo || '').trim().toUpperCase(),
-          model: row.Model || row.model ? String(row.Model || row.model) : null,
-          category: normalizeVehicleCategory(String(row.Category || row.category || '')),
-          ratePerDay: parseFloat(String(row['Rate Per Day'] || row.ratePerDay || '0')) || 0,
-          kmPerDay: parseFloat(String(row['Km Per Day'] || row.kmPerDay || '0')) || 0,
-        }))
+        .slice(0, 5000)
+        .map((row: Record<string, unknown>) => {
+          const parsedRate = parseFloat(String(row['Rate Per Day'] || row.ratePerDay || '0'));
+          const parsedKm = parseFloat(String(row['Km Per Day'] || row.kmPerDay || '0'));
+          return {
+            companyId,
+            vehicleNo: String(row['Vehicle No'] || row.vehicleNo || row.VehicleNo || '').trim().toUpperCase().slice(0, 32),
+            model: row.Model || row.model ? String(row.Model || row.model).trim().slice(0, 100) : null,
+            category: normalizeVehicleCategory(String(row.Category || row.category || '')),
+            ratePerDay: Number.isFinite(parsedRate) && parsedRate >= 0 ? Math.min(parsedRate, 10_000_000) : 0,
+            kmPerDay: Number.isFinite(parsedKm) && parsedKm >= 0 ? Math.min(parsedKm, 100_000) : 0,
+          };
+        })
         .filter((v) => Boolean(v.vehicleNo)); // Vehicle No is mandatory
 
       if (isSubscriptionEnforcementEnabled() && process.env.HARD_BLOCK_VEHICLE_OVERAGE === 'true' && vehiclesToInsert.length > 0) {

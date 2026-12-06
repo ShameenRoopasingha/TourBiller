@@ -14,6 +14,11 @@ if (dsn) {
     enableLogs: true,
     sendDefaultPii: false,
     beforeSend(event) {
+      if (event.request) {
+        delete event.request.query_string;
+        delete event.request.data;
+        delete event.request.cookies;
+      }
       if (event.user) {
         delete event.user.email;
         delete event.user.ip_address;

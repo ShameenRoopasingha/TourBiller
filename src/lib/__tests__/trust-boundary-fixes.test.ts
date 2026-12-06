@@ -1,7 +1,6 @@
 import { NextRequest } from 'next/server';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { getJwtSecret } from '@/lib/jwt';
+import { signDriverAccessToken } from '@/lib/jwt';
 import {
   decodeBase32,
   encryptMfaSecret,
@@ -19,6 +18,9 @@ jest.mock('@/lib/prisma', () => ({
     },
     tripActivity: {
       findMany: jest.fn(),
+    },
+    auditLog: {
+      create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
     },
   },
 }));
@@ -110,12 +112,14 @@ describe('Trust Boundary Hardening Regressions', () => {
     expect(jsonValid.data.token).toBeTruthy();
   });
 
-  test('TB-4: authenticateBearerOrSession fails closed when token lacks tokenVersion or mismatches DB', async () => {
-    const legacyTokenWithoutVersion = jwt.sign(
-      { id: 'drv_1', companyId: 'comp_1', role: 'DRIVER' },
-      getJwtSecret(),
-      { expiresIn: '1h' }
-    );
+  test('TB-4: authenticateBearerOrSession fails closed when tokenVersion mismatches DB', async () => {
+    const staleVersionToken = signDriverAccessToken({
+      id: 'drv_1',
+      companyId: 'comp_1',
+      role: 'DRIVER',
+      tokenVersion: 1,
+      sessionId: 'sess-stale-1',
+    });
 
     (prisma.user.findUnique as jest.Mock).mockResolvedValueOnce({
       tokenVersion: 3, // User rotated password / reset tokenVersion
@@ -125,7 +129,7 @@ describe('Trust Boundary Hardening Regressions', () => {
 
     const res = await authenticateBearerOrSession(
       new Request('http://localhost/api/driver/location', {
-        headers: { authorization: `Bearer ${legacyTokenWithoutVersion}` },
+        headers: { authorization: `Bearer ${staleVersionToken}` },
       }),
       ['DRIVER']
     );
@@ -148,11 +152,13 @@ describe('Trust Boundary Hardening Regressions', () => {
   });
 
   test('TB-6: /api/exchange-rate rejects invalid ISO codes and /api/business-profile rejects bad POST payload', async () => {
-    const token = jwt.sign(
-      { id: 'adm_1', companyId: 'comp_1', role: 'ADMIN', tokenVersion: 0 },
-      getJwtSecret(),
-      { expiresIn: '1h' }
-    );
+    const token = signDriverAccessToken({
+      id: 'adm_1',
+      companyId: 'comp_1',
+      role: 'ADMIN',
+      tokenVersion: 0,
+      sessionId: 'sess-adm-1',
+    });
     (prisma.user.findUnique as jest.Mock).mockResolvedValue({
       tokenVersion: 0,
       companyId: 'comp_1',

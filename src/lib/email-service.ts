@@ -1,4 +1,7 @@
 import { Resend } from 'resend';
+import { escapeHtml, stripHeaderCrLf } from '@/lib/crypto-utils';
+
+const MAX_PDF_ATTACHMENT_BYTES = 7 * 1024 * 1024; // 7 MB decoded limit
 
 export interface SendEmailOptions {
     to: string;
@@ -44,8 +47,23 @@ export function generateDocumentEmailHtml(opts: SendEmailOptions): string {
     const docLabel = isQuotation ? 'Quotation' : 'Invoice / Receipt';
     const accentColor = isQuotation ? '#1d4ed8' : '#b91c1c'; // Blue for quotation, Red/Crimson for invoice
     const accentBg = isQuotation ? '#eff6ff' : '#fef2f2';
-    const company = opts.companyName || 'VIGIL Tour Management';
-    const currency = opts.currency || 'LKR';
+    const company = escapeHtml(opts.companyName || 'VIGIL Tour Management');
+    const currency = escapeHtml(opts.currency || 'LKR');
+    const docNumSafe = escapeHtml(String(opts.documentNumber));
+    const customerSafe = escapeHtml(opts.customerName);
+    const customMsgSafe = opts.customMessage
+        ? escapeHtml(opts.customMessage).replace(/\r?\n/g, '<br/>')
+        : '';
+    const tourNameSafe = opts.tourName ? escapeHtml(opts.tourName) : '';
+    const vehicleNoSafe = opts.vehicleNo ? escapeHtml(opts.vehicleNo) : '';
+    const datesSafe = opts.dates ? escapeHtml(opts.dates) : '';
+    const companyAddressSafe = opts.companyAddress ? escapeHtml(opts.companyAddress) : '';
+    const companyPhoneSafe = opts.companyPhone ? escapeHtml(opts.companyPhone) : '';
+    const companyEmailSafe = opts.companyEmail ? escapeHtml(opts.companyEmail) : '';
+    const safeOnlineUrl =
+        opts.onlineUrl && (opts.onlineUrl.startsWith('https://') || opts.onlineUrl.startsWith('http://'))
+            ? escapeHtml(opts.onlineUrl)
+            : '';
     const balanceDue = Math.max(0, opts.totalAmount - (opts.advanceAmount || 0));
 
     return `
@@ -54,7 +72,7 @@ export function generateDocumentEmailHtml(opts: SendEmailOptions): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${docLabel} #${opts.documentNumber}</title>
+  <title>${docLabel} #${docNumSafe}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f4f6f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;line-height:1.6;">
   <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f6f9;padding:24px 12px;">
@@ -70,7 +88,7 @@ export function generateDocumentEmailHtml(opts: SendEmailOptions): string {
                 ${company}
               </h1>
               <p style="margin:6px 0 0 0;font-size:13px;opacity:0.9;">
-                ${docLabel} #${opts.documentNumber}
+                ${docLabel} #${docNumSafe}
               </p>
             </td>
           </tr>
@@ -79,7 +97,7 @@ export function generateDocumentEmailHtml(opts: SendEmailOptions): string {
           <tr>
             <td style="padding:28px 24px;">
               <p style="margin:0 0 16px 0;font-size:16px;font-weight:600;color:#0f172a;">
-                Dear ${opts.customerName},
+                Dear ${customerSafe},
               </p>
 
               <p style="margin:0 0 20px 0;font-size:14px;color:#475569;">
@@ -88,9 +106,9 @@ export function generateDocumentEmailHtml(opts: SendEmailOptions): string {
                   : `Thank you for choosing ${company}. Please find your payment receipt and invoice details below. A complete PDF copy has been attached to this email for your records.`}
               </p>
 
-              ${opts.customMessage ? `
+              ${customMsgSafe ? `
               <div style="background-color:${accentBg};border-left:4px solid ${accentColor};padding:12px 16px;border-radius:4px;margin-bottom:20px;font-size:13px;color:#334155;">
-                ${opts.customMessage.replace(/\n/g, '<br/>')}
+                ${customMsgSafe}
               </div>
               ` : ''}
 
@@ -101,24 +119,24 @@ export function generateDocumentEmailHtml(opts: SendEmailOptions): string {
                     <table width="100%" cellpadding="6" cellspacing="0" border="0" style="font-size:13px;">
                       <tr>
                         <td style="color:#64748b;width:35%;font-weight:500;">Document:</td>
-                        <td style="color:#0f172a;font-weight:600;">${docLabel} #${opts.documentNumber}</td>
+                        <td style="color:#0f172a;font-weight:600;">${docLabel} #${docNumSafe}</td>
                       </tr>
-                      ${opts.tourName ? `
+                      ${tourNameSafe ? `
                       <tr>
                         <td style="color:#64748b;font-weight:500;">Tour / Route:</td>
-                        <td style="color:#0f172a;font-weight:600;">${opts.tourName}</td>
+                        <td style="color:#0f172a;font-weight:600;">${tourNameSafe}</td>
                       </tr>
                       ` : ''}
-                      ${opts.vehicleNo ? `
+                      ${vehicleNoSafe ? `
                       <tr>
                         <td style="color:#64748b;font-weight:500;">Vehicle:</td>
-                        <td style="color:#0f172a;">${opts.vehicleNo}</td>
+                        <td style="color:#0f172a;">${vehicleNoSafe}</td>
                       </tr>
                       ` : ''}
-                      ${opts.dates ? `
+                      ${datesSafe ? `
                       <tr>
                         <td style="color:#64748b;font-weight:500;">Period:</td>
-                        <td style="color:#0f172a;">${opts.dates}</td>
+                        <td style="color:#0f172a;">${datesSafe}</td>
                       </tr>
                       ` : ''}
                       <tr>
@@ -143,12 +161,12 @@ export function generateDocumentEmailHtml(opts: SendEmailOptions): string {
               </table>
 
               <!-- Online Link CTA Button -->
-              ${opts.onlineUrl ? `
+              ${safeOnlineUrl ? `
               <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:24px;text-align:center;">
                 <tr>
                   <td align="center">
-                    <a href="${opts.onlineUrl}" target="_blank" style="display:inline-block;background-color:${accentColor};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 28px;border-radius:6px;box-shadow:0 2px 4px rgba(0,0,0,0.1);">
-                      View & Print Document Online →
+                    <a href="${safeOnlineUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:${accentColor};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 28px;border-radius:6px;box-shadow:0 2px 4px rgba(0,0,0,0.1);">
+                      View &amp; Print Document Online &rarr;
                     </a>
                   </td>
                 </tr>
@@ -166,9 +184,9 @@ export function generateDocumentEmailHtml(opts: SendEmailOptions): string {
             <td style="background-color:#f8fafc;padding:20px 24px;border-top:1px solid #e2e8f0;text-align:center;font-size:12px;color:#64748b;">
               <p style="margin:0 0 6px 0;font-weight:600;color:#334155;">${company}</p>
               <p style="margin:0 0 4px 0;">
-                ${opts.companyAddress ? `${opts.companyAddress} | ` : ''}
-                ${opts.companyPhone ? `Tel: ${opts.companyPhone} | ` : ''}
-                ${opts.companyEmail ? `Email: ${opts.companyEmail}` : ''}
+                ${companyAddressSafe ? `${companyAddressSafe} | ` : ''}
+                ${companyPhoneSafe ? `Tel: ${companyPhoneSafe} | ` : ''}
+                ${companyEmailSafe ? `Email: ${companyEmailSafe}` : ''}
               </p>
               <p style="margin:8px 0 0 0;font-size:11px;color:#94a3b8;">
                 Powered by Bitgard PVT LTD
@@ -205,22 +223,45 @@ export async function sendDocumentEmail(options: SendEmailOptions): Promise<Send
         const fromAddress = process.env.EMAIL_FROM || 'VIGIL Tours <onboarding@resend.dev>';
         const isQuotation = options.documentType === 'quotation';
         const docLabel = isQuotation ? 'Quotation' : 'Invoice';
-        const subject = options.subject || `${docLabel} #${options.documentNumber} - ${options.companyName || 'VIGIL Tour Management'}`;
+        const subject = stripHeaderCrLf(
+            options.subject || `${docLabel} #${options.documentNumber} - ${options.companyName || 'VIGIL Tour Management'}`,
+            200
+        );
+        const safeRecipient = stripHeaderCrLf(options.to, 160);
 
         const html = generateDocumentEmailHtml(options);
 
         const attachments = [];
         if (options.pdfBase64) {
-            const cleanFilename = options.filename || `${docLabel}-${options.documentNumber}.pdf`;
+            const pdfBuffer = Buffer.from(options.pdfBase64, 'base64');
+            if (pdfBuffer.length === 0 || pdfBuffer.length > MAX_PDF_ATTACHMENT_BYTES) {
+                return {
+                    success: false,
+                    error: 'PDF attachment exceeds size limit or is empty.',
+                };
+            }
+            // Validate %PDF- magic header bytes (ASVS 5.2)
+            if (pdfBuffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+                return {
+                    success: false,
+                    error: 'Invalid PDF attachment format.',
+                };
+            }
+            const rawFilename = stripHeaderCrLf(
+                options.filename || `${docLabel}-${options.documentNumber}.pdf`,
+                120
+            );
+            const safeAttachmentName =
+                rawFilename.replace(/[^A-Za-z0-9._-]/g, '_') || `${docLabel}.pdf`;
             attachments.push({
-                filename: cleanFilename,
-                content: Buffer.from(options.pdfBase64, 'base64'),
+                filename: safeAttachmentName.endsWith('.pdf') ? safeAttachmentName : `${safeAttachmentName}.pdf`,
+                content: pdfBuffer,
             });
         }
 
         const data = await resend.emails.send({
             from: fromAddress,
-            to: [options.to],
+            to: [safeRecipient],
             subject,
             html,
             attachments: attachments.length > 0 ? attachments : undefined,
@@ -229,7 +270,7 @@ export async function sendDocumentEmail(options: SendEmailOptions): Promise<Send
         if (data.error) {
             return {
                 success: false,
-                error: data.error.message || 'Failed to send email via Resend',
+                error: 'Email delivery provider rejected the message.',
             };
         }
 
@@ -241,7 +282,7 @@ export async function sendDocumentEmail(options: SendEmailOptions): Promise<Send
         console.error('Error sending document email via Resend:', err);
         return {
             success: false,
-            error: err instanceof Error ? err.message : 'Unexpected error while sending email',
+            error: 'Unexpected error while sending email',
         };
     }
 }

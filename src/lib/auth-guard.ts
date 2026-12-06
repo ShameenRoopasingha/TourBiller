@@ -4,6 +4,8 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { isAdminOrOwnerRole } from '@/lib/crypto-utils';
 import { requestCache } from '@/lib/request-cache';
+import { validateAndTouchUserSession } from '@/lib/sessions';
+import { recordSecurityEvent } from '@/lib/audit';
 
 const getRequestAuth = requestCache(() => auth());
 
@@ -13,6 +15,7 @@ type AuthGuardResult =
           userId: string;
           role: string;
           companyId: string;
+          sessionId?: string;
       }
     | {
           authorized: false;
@@ -26,6 +29,7 @@ type SessionUserClaims = {
     companyId?: string;
     deviceId?: string;
     tokenVersion?: number;
+    sessionId?: string;
 };
 
 const resolveVerifiedSessionUser = requestCache(async (): Promise<AuthGuardResult> => {
@@ -66,6 +70,17 @@ const resolveVerifiedSessionUser = requestCache(async (): Promise<AuthGuardResul
         return { authorized: false, error: 'Session revoked. Please sign in again.' };
     }
 
+    if (user.sessionId) {
+        const sessionStatus = await validateAndTouchUserSession({
+            tokenId: user.sessionId,
+            userId: user.id,
+            clientType: 'WEB',
+        });
+        if (!sessionStatus.valid) {
+            return { authorized: false, error: sessionStatus.reason };
+        }
+    }
+
     if (isAdminOrOwnerRole(dbUser.role) && tokenDeviceId.length > 0) {
         const needsRequery =
             initialWorkstation === undefined || dbUser.companyId !== user.companyId;
@@ -91,6 +106,7 @@ const resolveVerifiedSessionUser = requestCache(async (): Promise<AuthGuardResul
         userId: user.id,
         role: dbUser.role,
         companyId: dbUser.companyId,
+        sessionId: user.sessionId,
     };
 });
 
@@ -105,6 +121,14 @@ export async function requireAdmin(): Promise<AuthGuardResult> {
     }
 
     if (!isAdminOrOwnerRole(verified.role)) {
+        await recordSecurityEvent({
+            event: 'AUTHZ_ADMIN_DENIED',
+            outcome: 'DENIED',
+            companyId: verified.companyId,
+            actorId: verified.userId,
+            actorRole: verified.role,
+            reason: 'Non-admin attempted admin operation',
+        });
         return { authorized: false, error: 'Unauthorized: Admin access required' };
     }
 

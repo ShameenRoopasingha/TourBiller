@@ -1,15 +1,35 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
-import { Loader2, Save, KeyRound, LogOut } from 'lucide-react';
-import { useSession } from 'next-auth/react';
+import { Loader2, Save, KeyRound, LogOut, MonitorSmartphone, Trash2 } from 'lucide-react';
+import { useSession, signOut } from 'next-auth/react';
 import { notify } from '@/lib/notifications';
 import { SignOutButton } from '@/components/SignOutButton';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
+
+interface ActiveSessionItem {
+    id: string;
+    clientType: string;
+    deviceLabel: string;
+    lastActiveAt: string;
+    expiresAt: string;
+    isCurrent: boolean;
+}
+
+function clearClientStorageForLogout() {
+    try {
+        sessionStorage.clear();
+        const preservedTheme = localStorage.getItem('theme');
+        localStorage.clear();
+        if (preservedTheme) localStorage.setItem('theme', preservedTheme);
+    } catch {
+        // ignore storage restrictions
+    }
+}
 
 interface ProfileFormProps {
     user: {
@@ -27,6 +47,7 @@ export default function ProfileForm({ user }: ProfileFormProps) {
     const [savedEmail, setSavedEmail] = useState(user.email);
     const [name, setName] = useState(user.name);
     const [email, setEmail] = useState(user.email);
+    const [profileCurrentPassword, setProfileCurrentPassword] = useState('');
     const [updatingProfile, setUpdatingProfile] = useState(false);
     const [profileSuccess, setProfileSuccess] = useState('');
     const [profileError, setProfileError] = useState('');
@@ -38,14 +59,85 @@ export default function ProfileForm({ user }: ProfileFormProps) {
     const [passwordSuccess, setPasswordSuccess] = useState('');
     const [passwordError, setPasswordError] = useState('');
 
+    const [sessions, setSessions] = useState<ActiveSessionItem[]>([]);
+    const [loadingSessions, setLoadingSessions] = useState(true);
+    const [revokingSessions, setRevokingSessions] = useState(false);
+
+    const isEmailChanged = email.trim().toLowerCase() !== savedEmail.trim().toLowerCase();
+
+    const fetchActiveSessions = useCallback(async () => {
+        try {
+            const res = await fetch('/api/profile/sessions');
+            const data = await res.json();
+            if (res.ok && data.success && Array.isArray(data.sessions)) {
+                setSessions(data.sessions);
+            }
+        } catch {
+            // ignore transient load failures
+        } finally {
+            setLoadingSessions(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+        fetch('/api/profile/sessions')
+            .then((res) => res.json())
+            .then((data) => {
+                if (active && data?.success && Array.isArray(data.sessions)) {
+                    setSessions(data.sessions);
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (active) setLoadingSessions(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const handleRevokeSession = async (sessionId?: string, revokeAllOthers = false) => {
+        setRevokingSessions(true);
+        try {
+            const res = await fetch('/api/profile/sessions', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(revokeAllOthers ? { revokeAllOthers: true } : { sessionId }),
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                notify.success(revokeAllOthers ? 'All other active sessions terminated.' : 'Session terminated.');
+                await fetchActiveSessions();
+            } else {
+                notify.error(data.error || 'Failed to revoke session.');
+            }
+        } catch {
+            notify.error('Failed to revoke session.');
+        } finally {
+            setRevokingSessions(false);
+        }
+    };
+
     const saveProfileChanges = async (): Promise<boolean> => {
         setProfileError('');
         setProfileSuccess('');
+
+        if (isEmailChanged && !profileCurrentPassword) {
+            const msg = 'Current password is required to change your email address.';
+            setProfileError(msg);
+            notify.error(msg);
+            return false;
+        }
+
         setUpdatingProfile(true);
 
         const formData = new FormData();
         formData.set('name', name);
         formData.set('email', email);
+        if (isEmailChanged) {
+            formData.set('currentPassword', profileCurrentPassword);
+        }
 
         try {
             const response = await fetch('/api/profile', { method: 'PUT', body: formData });
@@ -54,8 +146,15 @@ export default function ProfileForm({ user }: ProfileFormProps) {
             if (response.ok && result.success) {
                 notify.success('Profile updated successfully');
                 setProfileSuccess('Profile updated successfully.');
+                const wasEmailChanged = isEmailChanged;
                 setSavedName(name);
                 setSavedEmail(email);
+                setProfileCurrentPassword('');
+                if (wasEmailChanged) {
+                    clearClientStorageForLogout();
+                    await signOut({ callbackUrl: '/login?updated=1' });
+                    return true;
+                }
                 await update({ name, email });
                 return true;
             } else {
@@ -90,8 +189,8 @@ export default function ProfileForm({ user }: ProfileFormProps) {
             return;
         }
 
-        if (newPassword.length < 6) {
-            setPasswordError('New password must be at least 6 characters.');
+        if (newPassword.length < 8 || newPassword.length > 72) {
+            setPasswordError('New password must be between 8 and 72 characters.');
             return;
         }
 
@@ -106,11 +205,13 @@ export default function ProfileForm({ user }: ProfileFormProps) {
             const result = await response.json();
 
             if (response.ok && result.success) {
-                notify.success('Password updated successfully');
-                setPasswordSuccess('Password updated successfully.');
+                notify.success('Password updated. Please sign in again.');
+                setPasswordSuccess('Password updated successfully. Redirecting to sign in...');
                 setCurrentPassword('');
                 setNewPassword('');
                 setConfirmPassword('');
+                clearClientStorageForLogout();
+                await signOut({ callbackUrl: '/login?passwordUpdated=1' });
             } else {
                 const message = result.error || 'Failed to update password.';
                 notify.error(message);
@@ -176,6 +277,19 @@ export default function ProfileForm({ user }: ProfileFormProps) {
                                 <label className="text-sm font-medium">Role</label>
                                 <Input value={user.role} disabled className="bg-muted" />
                             </div>
+                            {isEmailChanged && (
+                                <div className="space-y-2">
+                                    <label className="text-sm font-medium">
+                                        Current Password <span className="text-destructive">*</span>
+                                    </label>
+                                    <PasswordInput
+                                        value={profileCurrentPassword}
+                                        onChange={(e) => setProfileCurrentPassword(e.target.value)}
+                                        placeholder="Required to confirm email change"
+                                        required
+                                    />
+                                </div>
+                            )}
                         </div>
                     </form>
                 </CardContent>
@@ -219,7 +333,8 @@ export default function ProfileForm({ user }: ProfileFormProps) {
                                     value={newPassword} 
                                     onChange={(e) => setNewPassword(e.target.value)} 
                                     required 
-                                    minLength={6}
+                                    minLength={8}
+                                    maxLength={72}
                                 />
                             </div>
                             <div className="space-y-2">
@@ -228,7 +343,8 @@ export default function ProfileForm({ user }: ProfileFormProps) {
                                     value={confirmPassword} 
                                     onChange={(e) => setConfirmPassword(e.target.value)} 
                                     required 
-                                    minLength={6}
+                                    minLength={8}
+                                    maxLength={72}
                                 />
                             </div>
                         </div>
@@ -240,6 +356,78 @@ export default function ProfileForm({ user }: ProfileFormProps) {
                         Update Password
                     </Button>
                 </CardFooter>
+            </Card>
+
+            {/* Active Sessions Management Card (ASVS 7.5.2) */}
+            <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-4">
+                    <div>
+                        <CardTitle className="flex items-center gap-2">
+                            <MonitorSmartphone className="h-5 w-5 text-primary" /> Active Sessions
+                        </CardTitle>
+                        <CardDescription>
+                            Inspect signed-in web and mobile sessions and terminate any unrecognized session.
+                        </CardDescription>
+                    </div>
+                    {sessions.some((s) => !s.isCurrent) && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={revokingSessions}
+                            onClick={() => handleRevokeSession(undefined, true)}
+                        >
+                            Sign Out Other Sessions
+                        </Button>
+                    )}
+                </CardHeader>
+                <CardContent>
+                    {loadingSessions ? (
+                        <div className="text-sm text-muted-foreground flex items-center gap-2">
+                            <Loader2 className="h-4 w-4 animate-spin" /> Loading active sessions...
+                        </div>
+                    ) : sessions.length === 0 ? (
+                        <div className="text-sm text-muted-foreground">No tracked active sessions recorded.</div>
+                    ) : (
+                        <div className="space-y-2">
+                            {sessions.map((s) => (
+                                <div
+                                    key={s.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-sm"
+                                >
+                                    <div>
+                                        <div className="font-medium flex items-center gap-2">
+                                            <span>{s.deviceLabel}</span>
+                                            <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                                                {s.clientType}
+                                            </span>
+                                            {s.isCurrent && (
+                                                <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                                                    Current
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="text-xs text-muted-foreground mt-0.5">
+                                            Last active: {new Date(s.lastActiveAt).toLocaleString()}
+                                        </div>
+                                    </div>
+                                    {!s.isCurrent && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="text-destructive hover:text-destructive"
+                                            disabled={revokingSessions}
+                                            onClick={() => handleRevokeSession(s.id, false)}
+                                        >
+                                            <Trash2 className="h-3.5 w-3.5 mr-1" /> Revoke
+                                        </Button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </CardContent>
             </Card>
 
             {/* Account Session & Sign Out Card */}

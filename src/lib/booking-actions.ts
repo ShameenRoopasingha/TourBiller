@@ -1,5 +1,6 @@
 'use server';
 
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { 
     BookingSchema, 
@@ -15,6 +16,7 @@ import { revalidatePath } from 'next/cache';
 import { requireAuth, requireAdmin } from '@/lib/auth-guard';
 import { checkVehicleAvailability } from '@/lib/vehicle-actions';
 import { checkDriverAvailability } from '@/lib/user-actions';
+import { assertVehicleAndDriverAvailableTx } from '@/lib/availability-tx';
 import { formatActionError } from '@/lib/error-handler';
 import { formatAppDate, formatAppDateTime } from '@/lib/date-utils';
 import { checkTierFeature } from '@/lib/subscription';
@@ -86,6 +88,17 @@ export async function createBooking(formData: FormData): Promise<ActionResult<st
             }
         }
 
+        // Verify driver belongs to this company if provided
+        if (validatedData.driverId) {
+            const ownedDriver = await prisma.user.findFirst({
+                where: { id: validatedData.driverId, companyId: authCheck.companyId! },
+                select: { id: true },
+            });
+            if (!ownedDriver) {
+                return { success: false, error: 'Driver not found for this company.' };
+            }
+        }
+
         const fleetVehicle = await prisma.vehicle.findUnique({
             where: {
                 companyId_vehicleNo: {
@@ -96,13 +109,26 @@ export async function createBooking(formData: FormData): Promise<ActionResult<st
             select: { id: true },
         });
 
-        const booking = await prisma.booking.create({
-            data: {
-                ...validatedData,
-                companyId: authCheck.companyId!,
-                vehicleId: fleetVehicle?.id || null,
+        const booking = await prisma.$transaction(
+            async (tx) => {
+                await assertVehicleAndDriverAvailableTx(tx, {
+                    companyId: authCheck.companyId!,
+                    vehicleNo: validatedData.vehicleNo,
+                    driverId: validatedData.driverId,
+                    startDate: validatedData.startDate,
+                    endDate: validatedData.endDate || validatedData.startDate,
+                });
+
+                return tx.booking.create({
+                    data: {
+                        ...validatedData,
+                        companyId: authCheck.companyId!,
+                        vehicleId: fleetVehicle?.id || null,
+                    },
+                });
             },
-        });
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
 
         if (booking.driverId) {
             void notifyDriverById(booking.driverId, {
@@ -310,14 +336,17 @@ export async function assignDriverToBooking(
             }
         }
 
-        // Fetch new driver name if assigned
+        // Fetch new driver name if assigned (tenant-scoped)
         let newDriverName = 'Unassigned';
         if (driverId) {
-            const newDriver = await prisma.user.findUnique({
-                where: { id: driverId },
+            const newDriver = await prisma.user.findFirst({
+                where: { id: driverId, companyId: authCheck.companyId },
                 select: { name: true }
             });
-            if (newDriver) newDriverName = newDriver.name;
+            if (!newDriver) {
+                return { success: false, error: 'Driver not found for this company' };
+            }
+            newDriverName = newDriver.name;
         }
 
         if (handoverOptions) {
@@ -337,50 +366,64 @@ export async function assignDriverToBooking(
             }
         }
 
-        // Execute update in transaction
-        await prisma.$transaction(async (tx) => {
-            // 1. Update booking driver
-            await tx.booking.update({
-                where: { id: bookingId },
-                data: { driverId: driverId || null },
-            });
-
-            // 2. If tour is ONGOING and driver is changing, record HANDOVER TripActivity
-            if (booking.status === 'ONGOING' && previousDriverId && previousDriverId !== driverId) {
-                const meterText = handoverOptions?.handoverMeterReading ? `Meter: ${handoverOptions.handoverMeterReading} km` : null;
-                const reasonText = handoverOptions?.reason ? `Reason: ${handoverOptions.reason}` : null;
-                const locText = handoverOptions?.location ? `Location: ${handoverOptions.location}` : null;
-                const notesText = handoverOptions?.notes ? `Notes: ${handoverOptions.notes}` : null;
-                
-                const details = [meterText, reasonText, locText, notesText].filter(Boolean).join(' | ');
-                const handoverNote = `Mid-Tour Handover: Reassigned from ${previousDriverName} to ${newDriverName}.${details ? ` (${details})` : ''}`;
-
-                await tx.tripActivity.create({
-                    data: {
+        // Execute update in Serializable transaction to prevent concurrent double-booking races
+        await prisma.$transaction(
+            async (tx) => {
+                if (driverId) {
+                    await assertVehicleAndDriverAvailableTx(tx, {
                         companyId: authCheck.companyId!,
-                        bookingId,
-                        driverId: previousDriverId,
-                        type: 'HANDOVER',
-                        note: handoverNote,
-                    }
-                });
-
-                // Check if previous driver has any other ONGOING bookings
-                const otherOngoing = await tx.booking.count({
-                    where: {
-                        driverId: previousDriverId,
-                        status: 'ONGOING',
-                        id: { not: bookingId }
-                    }
-                });
-                if (otherOngoing === 0) {
-                    await tx.user.update({
-                        where: { id: previousDriverId },
-                        data: { isLiveTracking: false }
+                        driverId,
+                        startDate: booking.startDate,
+                        endDate: booking.endDate || booking.startDate,
+                        excludeBookingId: bookingId,
                     });
                 }
-            }
-        });
+
+                // 1. Update booking driver
+                await tx.booking.update({
+                    where: { id: bookingId },
+                    data: { driverId: driverId || null },
+                });
+
+                // 2. If tour is ONGOING and driver is changing, record HANDOVER TripActivity
+                if (booking.status === 'ONGOING' && previousDriverId && previousDriverId !== driverId) {
+                    const meterText = handoverOptions?.handoverMeterReading ? `Meter: ${handoverOptions.handoverMeterReading} km` : null;
+                    const reasonText = handoverOptions?.reason ? `Reason: ${handoverOptions.reason}` : null;
+                    const locText = handoverOptions?.location ? `Location: ${handoverOptions.location}` : null;
+                    const notesText = handoverOptions?.notes ? `Notes: ${handoverOptions.notes}` : null;
+                    
+                    const details = [meterText, reasonText, locText, notesText].filter(Boolean).join(' | ');
+                    const handoverNote = `Mid-Tour Handover: Reassigned from ${previousDriverName} to ${newDriverName}.${details ? ` (${details})` : ''}`;
+
+                    await tx.tripActivity.create({
+                        data: {
+                            companyId: authCheck.companyId!,
+                            bookingId,
+                            driverId: previousDriverId,
+                            type: 'HANDOVER',
+                            note: handoverNote,
+                        }
+                    });
+
+                    // Check if previous driver has any other ONGOING bookings
+                    const otherOngoing = await tx.booking.count({
+                        where: {
+                            companyId: authCheck.companyId!,
+                            driverId: previousDriverId,
+                            status: 'ONGOING',
+                            id: { not: bookingId }
+                        }
+                    });
+                    if (otherOngoing === 0) {
+                        await tx.user.update({
+                            where: { id: previousDriverId },
+                            data: { isLiveTracking: false }
+                        });
+                    }
+                }
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
 
         if (driverId && driverId !== previousDriverId) {
             void notifyDriverById(driverId, {
@@ -479,16 +522,24 @@ export async function swapBookingVehicle(
         const oldMeterNum = parseFloat(validOptions.breakdownMeterReading);
         const newMeterNum = parseFloat(validOptions.newVehicleStartMeter);
 
-        // Execute transaction
-        await prisma.$transaction(async (tx) => {
-            // Find new vehicle in fleet if internal swap
-            let newVehicleId: string | null = null;
-            if (validOptions.swapType === 'FLEET') {
-                const newFleet = await tx.vehicle.findUnique({
-                    where: { companyId_vehicleNo: { companyId, vehicleNo: newVehicleNo } }
-                });
-                if (newFleet) newVehicleId = newFleet.id;
-            }
+        // Execute Serializable transaction to eliminate double-booking races on FLEET swaps
+        await prisma.$transaction(
+            async (tx) => {
+                // Find new vehicle in fleet if internal swap
+                let newVehicleId: string | null = null;
+                if (validOptions.swapType === 'FLEET') {
+                    await assertVehicleAndDriverAvailableTx(tx, {
+                        companyId,
+                        vehicleNo: newVehicleNo,
+                        startDate: booking.startDate,
+                        endDate: booking.endDate || booking.startDate,
+                        excludeBookingId: bookingId,
+                    });
+                    const newFleet = await tx.vehicle.findUnique({
+                        where: { companyId_vehicleNo: { companyId, vehicleNo: newVehicleNo } }
+                    });
+                    if (newFleet) newVehicleId = newFleet.id;
+                }
 
             // 1. Update booking vehicle number, external supplier fields, and emergency resolution
             await tx.booking.update({
@@ -507,7 +558,7 @@ export async function swapBookingVehicle(
                 }
             });
 
-            // 1b. Create VehicleSwapLog audit record
+            // Create VehicleSwapLog audit record
             await tx.vehicleSwapLog.create({
                 data: {
                     companyId,
@@ -773,14 +824,28 @@ export async function updateBookingDates(
             }
         }
 
-        const updated = await prisma.booking.update({
-            where: { id: bookingId },
-            data: {
-                startDate: newStartDate,
-                endDate: newEndDate,
-                ...(data.notes !== undefined ? { notes: data.notes } : {}),
+        const updated = await prisma.$transaction(
+            async (tx) => {
+                await assertVehicleAndDriverAvailableTx(tx, {
+                    companyId: authCheck.companyId!,
+                    vehicleNo: booking.vehicleNo,
+                    driverId: booking.driverId,
+                    startDate: newStartDate,
+                    endDate: newEndDate || newStartDate,
+                    excludeBookingId: bookingId,
+                });
+
+                return tx.booking.update({
+                    where: { id: bookingId },
+                    data: {
+                        startDate: newStartDate,
+                        endDate: newEndDate,
+                        ...(data.notes !== undefined ? { notes: data.notes } : {}),
+                    },
+                });
             },
-        });
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+        );
 
         // Add a trip activity note for tour date adjustment if a driver is assigned
         if (booking.driverId) {

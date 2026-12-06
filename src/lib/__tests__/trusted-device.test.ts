@@ -46,6 +46,7 @@ jest.mock('@/lib/workstations', () => ({
 
 jest.mock('@/lib/audit', () => ({
   recordAuditLog: jest.fn(),
+  recordSecurityEvent: jest.fn(),
 }));
 
 import { prisma } from '@/lib/prisma';
@@ -62,7 +63,7 @@ describe('trusted device token security', () => {
     nowSeconds: 1_700_000_000,
   };
 
-  test('verifies a valid trusted-device token within 30 days', () => {
+  test('verifies a valid trusted-device token within 7 days', () => {
     const token = createTrustedDeviceToken(baseParams);
     expect(
       verifyTrustedDeviceToken({

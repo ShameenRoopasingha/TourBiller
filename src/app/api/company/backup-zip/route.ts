@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guard';
-import { escapeCsvCell, getClientIp, hashIpAddress } from '@/lib/security';
+import { escapeCsvCell, getClientIp, hashIpAddress, buildSafeContentDisposition } from '@/lib/security';
 import { recordAuditLog } from '@/lib/audit';
 import { enforceApiRateLimit } from '@/lib/api-rate-limit';
 import JSZip from 'jszip';
+
+const MAX_ZIP_BACKUP_ROWS = 5000;
 
 // CSV එකක් විදියට JSON array එකක් convert කරන function එක
 function toCsv<T extends object>(data: T[]) {
@@ -60,19 +62,19 @@ export async function GET(request: NextRequest) {
           updatedAt: true,
         },
       }),
-      prisma.vehicle.findMany({ where: { companyId } }),
+      prisma.vehicle.findMany({ where: { companyId }, take: MAX_ZIP_BACKUP_ROWS }),
     ]);
     const [customers, bookings] = await Promise.all([
-      prisma.customer.findMany({ where: { companyId } }),
-      prisma.booking.findMany({ where: { companyId } }),
+      prisma.customer.findMany({ where: { companyId }, take: MAX_ZIP_BACKUP_ROWS }),
+      prisma.booking.findMany({ where: { companyId }, take: MAX_ZIP_BACKUP_ROWS }),
     ]);
     const [quotations, tourSchedules] = await Promise.all([
-      prisma.quotation.findMany({ where: { companyId } }),
-      prisma.tourSchedule.findMany({ where: { companyId } }),
+      prisma.quotation.findMany({ where: { companyId }, take: MAX_ZIP_BACKUP_ROWS }),
+      prisma.tourSchedule.findMany({ where: { companyId }, take: MAX_ZIP_BACKUP_ROWS }),
     ]);
     const [expenses, activities] = await Promise.all([
-      prisma.vehicleExpense.findMany({ where: { companyId } }),
-      prisma.tripActivity.findMany({ where: { companyId } }),
+      prisma.vehicleExpense.findMany({ where: { companyId }, take: MAX_ZIP_BACKUP_ROWS }),
+      prisma.tripActivity.findMany({ where: { companyId }, take: MAX_ZIP_BACKUP_ROWS }),
     ]);
 
     if (!businessInfo) {
@@ -112,7 +114,8 @@ export async function GET(request: NextRequest) {
     return new NextResponse(new Uint8Array(zipContent), {
       headers: {
         'Content-Type': 'application/zip',
-        'Content-Disposition': `attachment; filename="Business_Backup_${businessInfo.companyName?.replace(/\s+/g, '_') || companyId}.zip"`,
+        'Content-Disposition': buildSafeContentDisposition(`Business_Backup_${businessInfo.companyName || companyId}`, 'zip'),
+        'Cache-Control': 'no-store',
       },
     });
 

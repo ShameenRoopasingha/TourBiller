@@ -138,6 +138,7 @@ export async function checkDistributedRateLimit(
         const redisKey = `rl:${key}`;
         const response = await fetch(`${restUrl}/pipeline`, {
             method: 'POST',
+            redirect: 'manual',
             headers: {
                 Authorization: `Bearer ${restToken}`,
                 'Content-Type': 'application/json',
@@ -160,6 +161,7 @@ export async function checkDistributedRateLimit(
         if (count === 1 || ttlMs < 0) {
             await fetch(`${restUrl}/pexpire/${encodeURIComponent(redisKey)}/${windowMs}`, {
                 method: 'POST',
+                redirect: 'manual',
                 headers: { Authorization: `Bearer ${restToken}` },
                 signal: AbortSignal.timeout(2500),
             }).catch(() => {});

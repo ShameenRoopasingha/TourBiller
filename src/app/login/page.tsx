@@ -35,6 +35,18 @@ interface ActiveWorkstationConflictItem {
     lastSeenAt: string;
 }
 
+function createSecureDeviceId(): string {
+    if (typeof crypto !== 'undefined') {
+        if (typeof crypto.randomUUID === 'function') {
+            return crypto.randomUUID();
+        }
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        return `ws_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    }
+    return `ws_${Date.now()}`;
+}
+
 function getOrCreateWorkstationIdentity(): { deviceId: string; deviceLabel: string; platform: string } {
     if (typeof window === 'undefined') {
         return { deviceId: 'server-ssr', deviceLabel: 'Workstation', platform: 'unknown' };
@@ -43,14 +55,11 @@ function getOrCreateWorkstationIdentity(): { deviceId: string; deviceLabel: stri
     try {
         deviceId = localStorage.getItem('vigil_device_id') || '';
         if (!deviceId || deviceId.length < 8) {
-            deviceId =
-                typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                    ? crypto.randomUUID()
-                    : `ws_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+            deviceId = createSecureDeviceId();
             localStorage.setItem('vigil_device_id', deviceId);
         }
     } catch {
-        deviceId = `ws_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        deviceId = createSecureDeviceId();
     }
 
     const ua = navigator.userAgent || '';

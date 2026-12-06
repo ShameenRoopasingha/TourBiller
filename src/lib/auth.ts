@@ -11,8 +11,17 @@ import {
     verifyMfaChallengeAgainstUser,
     verifyTrustedDeviceToken,
 } from '@/lib/mfa';
-import { recordAuditLog } from '@/lib/audit';
+import { recordAuditLog, recordSecurityEvent } from '@/lib/audit';
 import { requestCache } from '@/lib/request-cache';
+import { getClientIp } from '@/lib/crypto-utils';
+import {
+    WEB_ABSOLUTE_LIFETIME_MS,
+    createUserSession,
+    revokeUserSessionByTokenId,
+    validateAndTouchUserSession,
+} from '@/lib/sessions';
+
+const DUMMY_BCRYPT_HASH = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8u3i4bM2nK1h3v2r1W8kO5Q7X1qQ2u';
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
     providers: [
@@ -32,14 +41,20 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 }
 
                 const cleanEmail = String(credentials.email).trim().toLowerCase();
+                const clientIp = request ? getClientIp(request) : 'unknown-ip';
 
-                // Rate limit: 30 login attempts per email per 15 minutes (supports 10-seat Enterprise offices)
-                const { limited } = await checkDistributedRateLimit(
-                    `login:${cleanEmail}`,
-                    30,
-                    15 * 60 * 1000
-                );
-                if (limited) {
+                // Per-IP & per-email distributed rate limiting against credential stuffing/spraying (ASVS 2.4.1, 6.3.1)
+                const [ipRl, emailRl] = await Promise.all([
+                    checkDistributedRateLimit(`login-ip:${clientIp}`, 60, 15 * 60 * 1000),
+                    checkDistributedRateLimit(`login:${cleanEmail}`, 30, 15 * 60 * 1000),
+                ]);
+                if (ipRl.limited || emailRl.limited) {
+                    await recordSecurityEvent({
+                        event: 'AUTH_LOGIN_RATE_LIMITED',
+                        outcome: 'BLOCKED',
+                        ipAddress: clientIp,
+                        reason: 'Login rate limit exceeded',
+                    });
                     throw new Error('Too many login attempts. Please try again later.');
                 }
 
@@ -47,17 +62,38 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     where: { email: cleanEmail },
                 });
 
-                if (!user) return null;
+                if (!user) {
+                    await bcrypt.compare(String(credentials.password), DUMMY_BCRYPT_HASH);
+                    await recordSecurityEvent({
+                        event: 'AUTH_LOGIN_FAILED',
+                        outcome: 'FAILURE',
+                        ipAddress: clientIp,
+                        reason: 'Invalid credentials',
+                    });
+                    return null;
+                }
 
                 const passwordMatch = await bcrypt.compare(
                     String(credentials.password),
                     user.password
                 );
 
-                if (!passwordMatch) return null;
+                if (!passwordMatch) {
+                    await recordSecurityEvent({
+                        event: 'AUTH_LOGIN_FAILED',
+                        outcome: 'FAILURE',
+                        companyId: user.companyId,
+                        actorId: user.id,
+                        actorRole: user.role,
+                        ipAddress: clientIp,
+                        reason: 'Invalid password',
+                    });
+                    return null;
+                }
 
                 const rawDeviceId = credentials.deviceId ? String(credentials.deviceId).trim() : '';
                 let consumedBackupHashes: string[] | null = null;
+                let matchedTotpStep: number | null = null;
                 if (user.mfaEnabled) {
                     const rawTotp = credentials.totpCode ? String(credentials.totpCode).trim() : '';
                     if (!rawTotp) {
@@ -75,6 +111,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                                 mfaSecret: user.mfaSecret,
                             });
                         if (!isTrustedDevice) {
+                            await recordSecurityEvent({
+                                event: 'AUTH_MFA_REQUIRED_BLOCKED',
+                                outcome: 'DENIED',
+                                companyId: user.companyId,
+                                actorId: user.id,
+                                actorRole: user.role,
+                                ipAddress: clientIp,
+                                reason: 'Missing MFA code or trusted device',
+                            });
                             return null;
                         }
                     } else {
@@ -84,6 +129,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                             15 * 60 * 1000
                         );
                         if (mfaRl.limited) {
+                            await recordSecurityEvent({
+                                event: 'AUTH_MFA_RATE_LIMITED',
+                                outcome: 'BLOCKED',
+                                companyId: user.companyId,
+                                actorId: user.id,
+                                actorRole: user.role,
+                                ipAddress: clientIp,
+                                reason: 'MFA verification rate limit exceeded',
+                            });
                             throw new Error('Too many authenticator attempts. Please try again later.');
                         }
 
@@ -91,12 +145,25 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                             encryptedSecret: user.mfaSecret,
                             backupHashes: user.mfaBackupCodes || [],
                             code: rawTotp,
+                            lastTotpStep: user.lastTotpStep,
                         });
                         if (!mfaCheck.valid) {
+                            await recordSecurityEvent({
+                                event: 'AUTH_MFA_FAILED',
+                                outcome: 'FAILURE',
+                                companyId: user.companyId,
+                                actorId: user.id,
+                                actorRole: user.role,
+                                ipAddress: clientIp,
+                                reason: 'Invalid or replayed TOTP/backup code',
+                            });
                             return null;
                         }
                         if (mfaCheck.usedBackupCode) {
                             consumedBackupHashes = mfaCheck.remainingHashes;
+                        }
+                        if (typeof mfaCheck.matchedTotpStep === 'number') {
+                            matchedTotpStep = mfaCheck.matchedTotpStep;
                         }
                     }
                 }
@@ -125,21 +192,45 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     }
                 }
 
-                if (consumedBackupHashes !== null) {
+                if (consumedBackupHashes !== null || matchedTotpStep !== null) {
                     await prisma.user.update({
                         where: { id: user.id },
-                        data: { mfaBackupCodes: consumedBackupHashes },
+                        data: {
+                            ...(consumedBackupHashes !== null ? { mfaBackupCodes: consumedBackupHashes } : {}),
+                            ...(matchedTotpStep !== null ? { lastTotpStep: matchedTotpStep } : {}),
+                        },
                     });
-                    await recordAuditLog({
-                        companyId: user.companyId,
-                        actorId: user.id,
-                        actorRole: user.role,
-                        action: 'MFA_BACKUP_CODE_USED',
-                        resourceType: 'User',
-                        resourceId: user.id,
-                        metadata: { remainingBackupCodes: consumedBackupHashes.length },
-                    });
+                    if (consumedBackupHashes !== null) {
+                        await recordAuditLog({
+                            companyId: user.companyId,
+                            actorId: user.id,
+                            actorRole: user.role,
+                            action: 'MFA_BACKUP_CODE_USED',
+                            resourceType: 'User',
+                            resourceId: user.id,
+                            ipAddress: clientIp,
+                            metadata: { remainingBackupCodes: consumedBackupHashes.length },
+                        });
+                    }
                 }
+
+                const createdSession = await createUserSession({
+                    userId: user.id,
+                    companyId: user.companyId,
+                    clientType: 'WEB',
+                    deviceLabel: rawDeviceLabel,
+                    ipAddress: clientIp,
+                });
+
+                await recordSecurityEvent({
+                    event: 'AUTH_LOGIN_SUCCESS',
+                    outcome: 'SUCCESS',
+                    companyId: user.companyId,
+                    actorId: user.id,
+                    actorRole: user.role,
+                    ipAddress: clientIp,
+                    metadata: { mfaEnabled: user.mfaEnabled, clientType: 'WEB' },
+                });
 
                 return {
                     id: user.id,
@@ -149,6 +240,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     companyId: user.companyId,
                     deviceId: rawDeviceId || undefined,
                     tokenVersion: user.tokenVersion ?? 0,
+                    sessionId: createdSession.tokenId,
                 };
             },
         }),
@@ -156,7 +248,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     trustHost: true,
     session: {
         strategy: 'jwt',
-        maxAge: 7 * 24 * 60 * 60, // 7 days (reduced from 30 for security)
+        maxAge: Math.floor(WEB_ABSOLUTE_LIFETIME_MS / 1000), // 24 hours absolute max session lifetime (ASVS 7.3.2)
+    },
+    events: {
+        async signOut(message) {
+            if ('token' in message && message.token?.sessionId) {
+                await revokeUserSessionByTokenId(String(message.token.sessionId));
+            }
+        },
     },
     callbacks: {
         async jwt({ token, user, trigger, session }) {
@@ -166,12 +265,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     companyId?: string;
                     deviceId?: string;
                     tokenVersion?: number;
+                    sessionId?: string;
                 };
                 token.role = authUser.role;
                 token.id = user.id;
                 token.companyId = authUser.companyId;
                 token.deviceId = authUser.deviceId;
                 token.tokenVersion = typeof authUser.tokenVersion === 'number' ? authUser.tokenVersion : 0;
+                token.sessionId = authUser.sessionId;
                 token.revoked = false;
                 token.name = user.name;
                 token.email = user.email;
@@ -181,7 +282,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 const shouldSpeculativelyCheckWorkstation =
                     isAdminOrOwnerRole(String(token.role || '')) && tokenDeviceId.length > 0;
 
-                const [dbUser, initialWorkstation] = await Promise.all([
+                const [dbUser, initialWorkstation, sessionStatus] = await Promise.all([
                     prisma.user.findUnique({
                         where: { id: token.id },
                         select: { tokenVersion: true, role: true, companyId: true },
@@ -197,6 +298,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                               select: { status: true },
                           })
                         : Promise.resolve(undefined),
+                    typeof token.sessionId === 'string' && token.sessionId.length > 0
+                        ? validateAndTouchUserSession({
+                              tokenId: token.sessionId,
+                              userId: token.id,
+                              clientType: 'WEB',
+                          })
+                        : Promise.resolve({ valid: true } as const),
                 ]);
 
                 const tokenVersionMismatch =
@@ -204,13 +312,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     dbUser !== null &&
                     dbUser.tokenVersion !== token.tokenVersion;
 
-                if (!dbUser || tokenVersionMismatch) {
+                if (!dbUser || tokenVersionMismatch || !sessionStatus.valid) {
                     token.revoked = true;
                     delete token.id;
                     delete token.companyId;
                     delete token.role;
                     delete token.deviceId;
                     delete token.tokenVersion;
+                    delete token.sessionId;
                     return token;
                 }
 
@@ -240,6 +349,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                         delete token.role;
                         delete token.deviceId;
                         delete token.tokenVersion;
+                        delete token.sessionId;
                         return token;
                     }
                 }
@@ -259,12 +369,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                         companyId?: string;
                         deviceId?: string;
                         tokenVersion?: number;
+                        sessionId?: string;
                     };
                     sessionUser.id = undefined;
                     sessionUser.companyId = undefined;
                     sessionUser.role = undefined;
                     sessionUser.deviceId = undefined;
                     sessionUser.tokenVersion = undefined;
+                    sessionUser.sessionId = undefined;
                     session.user.name = '';
                     session.user.email = '';
                 }
@@ -278,12 +390,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     companyId?: string;
                     deviceId?: string;
                     tokenVersion?: number;
+                    sessionId?: string;
                 };
                 sessionUser.role = token.role as string;
                 sessionUser.id = token.id as string;
                 sessionUser.companyId = token.companyId as string;
                 sessionUser.deviceId = token.deviceId as string | undefined;
                 sessionUser.tokenVersion = typeof token.tokenVersion === 'number' ? token.tokenVersion : undefined;
+                sessionUser.sessionId = typeof token.sessionId === 'string' ? token.sessionId : undefined;
                 if (token.name) session.user.name = token.name as string;
                 if (token.email) session.user.email = token.email as string;
             }
