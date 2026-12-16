@@ -384,7 +384,7 @@ export async function sendPasswordResetEmail(options: {
     const resend = getResendClient();
     if (resend) {
       try {
-        const fromResend = process.env.EMAIL_FROM || 'VIGIL Tours <onboarding@resend.dev>';
+        const fromResend = process.env.EMAIL_FROM || 'VIGIL Tours <noreply@bitgard.tech>';
         const { data, error } = await resend.emails.send({
           from: fromResend,
           to: safeTo,
