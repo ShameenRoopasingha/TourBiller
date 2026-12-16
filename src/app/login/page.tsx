@@ -564,7 +564,7 @@ export default function LoginPage() {
                                         name="email"
                                         autoFocus
                                         autoComplete="email"
-                                        placeholder="admin@vigil.com"
+                                        placeholder="Enter your email"
                                         value={email}
                                         onChange={(e) => setEmail(e.target.value)}
                                         required
